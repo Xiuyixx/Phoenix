@@ -278,3 +278,57 @@ func TestLongCooldownIsNotWaitedOut(t *testing.T) {
 		t.Fatal("other errors are not cooldowns")
 	}
 }
+
+// overloadError is the stream error the parser produces when OpenAI answers
+// server_is_overloaded during an ignition.
+func overloadError() error {
+	return &host.Error{Code: "server_is_overloaded", Status: 502, Message: "ignition provider stream error"}
+}
+
+// overloadAuthUnavailableError is the host error CPA returned at 09:05 on
+// 2026-12-11, when the Codex credential was in local cooldown because the
+// upstream was overloaded.
+func overloadAuthUnavailableError() error {
+	return errors.New("host_call_failed: auth_unavailable: no auth available (providers=codex, model=gpt-6-luna; last upstream error: server_is_overloaded: Our servers are currently overloaded. Please try again later.) (HTTP 503)")
+}
+
+func TestOverloadDoesNotCountAsFailure(t *testing.T) {
+	ts := &store.TargetState{}
+	now := local(22, 0)
+	o := schedule().RecordFailure(ts, now, overloadError())
+	if o.CircuitOpened || ts.ConsecutiveFailures != 0 || o.RetryIn != 5*time.Minute {
+		t.Fatalf("outcome %+v, failures %d", o, ts.ConsecutiveFailures)
+	}
+	if held := schedule().HeldUntil(ts, now); !held.Equal(now.Add(5 * time.Minute)) {
+		t.Fatalf("held until %v", held)
+	}
+}
+
+func TestOverloadAuthUnavailableDoesNotCountAsFailure(t *testing.T) {
+	ts := &store.TargetState{}
+	now := local(22, 0)
+	o := schedule().RecordFailure(ts, now, overloadAuthUnavailableError())
+	if o.CircuitOpened || ts.ConsecutiveFailures != 0 || o.RetryIn != 5*time.Minute {
+		t.Fatalf("outcome %+v, failures %d", o, ts.ConsecutiveFailures)
+	}
+}
+
+func TestRepeatedOverloadStillRetries(t *testing.T) {
+	ts := &store.TargetState{}
+	now := local(22, 0)
+	for i := 0; i < 5; i++ {
+		o := schedule().RecordFailure(ts, now.Add(time.Duration(i)*5*time.Minute), overloadError())
+		if o.CircuitOpened || ts.ConsecutiveFailures != 0 || o.RetryIn != 5*time.Minute {
+			t.Fatalf("attempt %d: outcome %+v, failures %d", i, o, ts.ConsecutiveFailures)
+		}
+	}
+}
+
+func TestIsOverload(t *testing.T) {
+	if !IsOverload(overloadError()) || !IsOverload(overloadAuthUnavailableError()) {
+		t.Fatal("overload errors must be recognized")
+	}
+	if IsOverload(errors.New("provider_stream_error: ignition provider stream error")) || IsOverload(errors.New("connection reset")) {
+		t.Fatal("other errors are not overloads")
+	}
+}

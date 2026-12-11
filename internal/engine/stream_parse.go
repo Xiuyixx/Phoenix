@@ -28,7 +28,8 @@ var streamErrorCodes = map[string]int{
 	"invalid_request_error": 400, "invalid_request": 400, "invalid_model": 400,
 	"unsupported_model": 400, "model_not_supported": 400,
 	"overloaded_error": 529, "server_error": 500, "api_error": 500, "internal_server_error": 500,
-	"auth_not_found": 0, "auth_unavailable": 0,
+	"server_is_overloaded": 502,
+	"auth_not_found":       0, "auth_unavailable": 0,
 }
 
 // streamAppealURL allowlists the appeal forms of suspended accounts kept from

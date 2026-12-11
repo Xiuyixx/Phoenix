@@ -300,6 +300,7 @@ func TestStreamErrorMetadataAllowlist(t *testing.T) {
 		{"local cooldown", `{"error":{"code":"auth_unavailable","message":"SECRET"}}`, "auth_unavailable", 0, ignite.Transient, false},
 		{"Codex quota exhausted", `{"error":{"type":"usage_limit_reached","message":"SECRET"}}`, "usage_limit_reached", 429, ignite.Hard, false},
 		{"server error", `{"error":{"type":"server_error","message":"SECRET"}}`, "server_error", 500, ignite.Transient, false},
+		{"server overloaded", `{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."}}`, "server_is_overloaded", 502, ignite.Transient, false},
 		{"unknown metadata", `{"status":499,"error":{"code":"SECRET","type":"SECRET","message":"HTTP 401 model_not_found SECRET"}}`, "provider_stream_error", 0, ignite.Transient, false},
 		{"fractional status", `{"status":401.5,"error":{"message":"SECRET"}}`, "provider_stream_error", 0, ignite.Transient, false},
 		{"message only", `{"error":{"message":"HTTP 429 SECRET"}}`, "provider_stream_error", 0, ignite.Transient, false},

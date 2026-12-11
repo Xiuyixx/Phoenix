@@ -256,6 +256,20 @@ func CooldownWait(err error) (time.Duration, bool) {
 // pause until the next daily start.
 const maxTransientCircuitPause = time.Hour
 
+// IsOverload reports whether err is an upstream overload: the provider
+// answered with server_is_overloaded, or CPA has the credential in local
+// cooldown because the upstream is overloaded (auth_unavailable with
+// server_is_overloaded as the last upstream error). An overload is not a
+// credential problem, so it is waited out instead of counted as a failure.
+func IsOverload(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "server_is_overloaded") ||
+		strings.Contains(text, "overloaded_error")
+}
+
 // RecordFailure updates the failure state. Hard errors pause the target
 // until the next daily start; the last allowed transient error pauses it
 // until the next daily start or one hour from now, whichever comes first.
@@ -264,6 +278,13 @@ const maxTransientCircuitPause = time.Hour
 // cooldown ends plus the grace period, and the failure is not counted. Only
 // the first of consecutive cooldowns gets this, so a cooldown that keeps
 // renewing still reaches the failure protection.
+//
+// An upstream overload is waited out the same way, but without the
+// first-only limit: the provider is busy, not the credential broken, so
+// every overload retries after the normal retry interval instead of
+// counting toward the circuit breaker. This keeps a long overload from
+// spamming pause notifications and lets the ignition succeed as soon as
+// the provider comes back, instead of sitting out an hour-long pause.
 func (s Schedule) RecordFailure(ts *store.TargetState, now time.Time, err error) FailureOutcome {
 	if wait, ok := CooldownWait(err); ok && !s.recentCooldown(ts, now) {
 		delay := wait + time.Duration(s.Cfg.GraceSeconds)*time.Second
@@ -271,6 +292,13 @@ func (s Schedule) RecordFailure(ts *store.TargetState, now time.Time, err error)
 		ts.LastFailureEpoch = epoch(now)
 		ts.RetryAtEpoch = epoch(now.Add(delay))
 		return FailureOutcome{RetryIn: delay, Cooldown: true}
+	}
+	if IsOverload(err) {
+		delay := time.Duration(s.Cfg.FailureRetrySeconds) * time.Second
+		ts.LastError = truncate(errorText(err), 500)
+		ts.LastFailureEpoch = epoch(now)
+		ts.RetryAtEpoch = epoch(now.Add(delay))
+		return FailureOutcome{RetryIn: delay}
 	}
 	ts.ConsecutiveFailures++
 	ts.LastError = truncate(errorText(err), 500)
