@@ -17,6 +17,25 @@ function context(names, globals) {
   return ctx;
 }
 
+// Simulates a CPA v8 config write against the stored config: the PATCH
+// deep-merges objects and replaces lists and scalars, then each deletion
+// path is removed. Omitting a field or sending null removes nothing.
+function applyConfigWrite(stored, patch, deletions) {
+  const merge = (dst, src) => {
+    for (const [key, value] of Object.entries(src)) {
+      const both = (v) => v && typeof v === "object" && !Array.isArray(v);
+      if (both(value) && both(dst[key])) merge(dst[key], value);
+      else dst[key] = value;
+    }
+  };
+  merge(stored, JSON.parse(JSON.stringify(patch)));
+  for (const path of deletions || []) {
+    let node = stored;
+    for (const part of path.slice(0, -1)) node = node && node[part];
+    if (node) delete node[path[path.length - 1]];
+  }
+}
+
 test("a save counts as applied only by its own config token or a later one", () => {
   const ctx = context(["tokenApplied", "checkApplied"], { status: { config: { bark_url: "已设置" } } });
   const tokens = ["a1", "b2", "c3"];
@@ -81,7 +100,7 @@ test("queued inline weights merge changes and an empty field removes only its ow
     saveHost: () => ({}), saveEntry: (_, input) => ({ input }),
     translate: (key) => key, setSaveState: (...args) => states.push(args),
     claimState: () => () => {}, showApplied: () => {},
-    patchConfig: async (patch) => { writes.push(plain(patch)); Object.assign(ctx.rawConfig, patch); return "token"; },
+    patchConfig: async (patch, deletions) => { writes.push([plain(patch), plain(deletions || [])]); applyConfigWrite(ctx.rawConfig, patch, deletions); return "token"; },
     loadConfig: async () => {}, renderAccounts: () => {},
   });
   const input = (value) => ({ value, parentNode: { firstChild: {} }, accountSaved: "", accountEdit: 1, accountDirty: true, validity: { badInput: false }, hasAttribute: () => false, getAttribute: () => "weight" });
@@ -94,6 +113,11 @@ test("queued inline weights merge changes and an empty field removes only its ow
   ctx.saveAccountField(a, { account: { name: "a" } });
   await ctx.saveQueue;
   assert.deepEqual(plain(ctx.rawConfig.account_weights), { b: 7 });
+  // A set merges its one account key; clearing deletes that key, since a
+  // deep-merging PATCH cannot remove it by omission or null.
+  assert.deepEqual(writes[0], [{ account_weights: { a: 2.5 } }, []]);
+  assert.deepEqual(writes[1], [{ account_weights: { b: 7 } }, []]);
+  assert.deepEqual(writes[2], [{}, [["account_weights", "a"]]]);
   for (const bad of ["0", "-1", "Infinity", "NaN"]) {
     ctx.saveAccountField(input(bad), { account: { name: "a" } });
   }
@@ -166,9 +190,10 @@ function accountSaveContext(fail) {
     $: () => heading, toast: () => {},
     showApplied: say => { say("waiting", "waiting"); say("saved", "applied"); },
     saveAccountName: async () => { if (ctx.fail === "name" || ctx.fail === "unauthorized") throw new Error(ctx.fail); },
-    patchConfig: async patch => {
-      if (ctx.fail === "weight" && patch.account_weights || ctx.fail === "order" && patch.account_order) throw new Error("failed");
-      Object.assign(ctx.rawConfig, patch);
+    patchConfig: async (patch, deletions) => {
+      const weightWrite = patch.account_weights || (deletions || []).some((p) => p[0] === "account_weights");
+      if (ctx.fail === "weight" && weightWrite || ctx.fail === "order" && patch.account_order) throw new Error("failed");
+      applyConfigWrite(ctx.rawConfig, patch, deletions);
       return "token";
     },
     loadConfig: async () => {}, sortAccounts: () => {}, renderAccounts: () => {},
@@ -233,7 +258,7 @@ test("reverting a failed account field to its saved value still retries and clea
   await ctx.saveQueue;
   assert.equal(weight.hasAttribute("aria-invalid"), false);
   assert.equal(heading.children[0].getAttribute("data-state"), "saved");
-  assert.equal(ctx.rawConfig.account_weights, null);
+  assert.equal(ctx.rawConfig.account_weights, undefined);
 });
 
 test("multiple failures show the latest reason and count, with every failed control marked", async () => {
@@ -367,7 +392,7 @@ function settingsSaveContext(radio = false) {
     $: () => ({ elements: inputs }), THRESHOLDS: [], saveQueue: Promise.resolve(),
     rawConfig: { ignition: {} }, status: { config: {} },
     saveHost: () => ({}), claimState: () => () => true,
-    patchConfig: async patch => { Object.assign(ctx.rawConfig, patch); return "token"; },
+    patchConfig: async (patch, deletions) => { applyConfigWrite(ctx.rawConfig, patch, deletions); return "token"; },
     loadConfig: async () => {},
     showApplied: () => new Promise(resolve => applied.push(resolve)),
     fillSettings: keys => refilled.push(plain(keys)), renderIgnitionOff: () => {},
@@ -1432,4 +1457,60 @@ test("a recorded ignition error stays visible when nothing is counted", () => {
   assert.deepEqual(plain(ctx.targetStatus({ last_error: "host call failed: overloaded", consecutive_failures: 2 })), { kind: "warning", text: "失败 2 次", hover: "host call failed: overloaded" });
   assert.deepEqual(plain(ctx.targetStatus({ consecutive_failures: 0 })), { kind: "success", text: "正常" });
   assert.match(source, /if \(st\.hover && !\(masked && hasSecret\(st\.hover\)\)\) statusCell\.title = st\.hover;/);
+});
+
+test("cleared webhook fields and legacy fields become deletion paths, not nulls", () => {
+  let inputs = [];
+  const ctx = context(["topKey", "setPath", "getPath", "parseValue", "buildPatch"], {
+    rawConfig: {
+      webhook: { url: "https://example.com/hook", headers: { "X-Test": "1" }, success_json: { code: 0 } },
+      timezone_offset_hours: 8,
+      notify_recovery: true,
+    },
+    status: { config: {} },
+    $: () => ({ elements: inputs }),
+    translate: (key) => key,
+  });
+  const input = (name, value, format) => ({
+    name, value, type: "text", checked: false,
+    getAttribute: (attr) => attr === "data-format" ? (format || null) : null,
+  });
+  // Clearing both formatted fields deletes their stored values; the patch
+  // itself carries neither the old values nor nulls, which a deep-merging
+  // PATCH would retain.
+  inputs = [
+    input("webhook.url", "https://example.com/hook"),
+    input("webhook.headers", "", "headers"),
+    input("webhook.success_json", "", "json"),
+  ];
+  const deletions = [];
+  const patch = JSON.parse(JSON.stringify(ctx.buildPatch("webhook", null, deletions)));
+  assert.deepEqual(patch, { webhook: { url: "https://example.com/hook" } });
+  assert.deepEqual(plain(deletions), [["webhook", "headers"], ["webhook", "success_json"], ["timezone_offset_hours"]]);
+  // Setting them again merges the objects and deletes nothing.
+  inputs = [
+    input("webhook.url", "https://example.com/hook"),
+    input("webhook.headers", "X-Test: 2", "headers"),
+    input("webhook.success_json", '{"code":1}', "json"),
+  ];
+  const deletions2 = [];
+  const patch2 = JSON.parse(JSON.stringify(ctx.buildPatch("webhook", null, deletions2)));
+  assert.deepEqual(patch2.webhook.headers, { "X-Test": "2" });
+  assert.deepEqual(patch2.webhook.success_json, { code: 1 });
+  assert.deepEqual(plain(deletions2), [["timezone_offset_hours"]]);
+  // The replaced single switch is deleted when its successor saves.
+  inputs = [input("recovery_notify.five_hour", "off")];
+  inputs[0].type = "radio"; inputs[0].checked = true;
+  const deletions3 = [];
+  ctx.buildPatch("recovery_notify", null, deletions3);
+  assert.deepEqual(plain(deletions3), [["timezone_offset_hours"], ["notify_recovery"]]);
+});
+
+test("config and rename writes use the v8 management endpoints", () => {
+  assert.match(source, /var CONFIG_API = "\/v8\/management\/config\/plugins\/configs\/phoenix";/);
+  assert.match(source, /api\("PATCH", "\/v8\/management\/credentials\/fields"/);
+  // CPA retires its built-in /v0/management endpoints; only the plugin's
+  // own endpoints may stay under /v0.
+  assert.doesNotMatch(source, /\/v0\/management\/(plugins|auth-files)/);
+  assert.match(source, /var API = "\/v0\/management\/phoenix";/);
 });

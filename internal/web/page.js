@@ -2,7 +2,12 @@
   "use strict";
 
   var API = "/v0/management/phoenix";
-  var CONFIG_API = "/v0/management/plugins/phoenix/config";
+  // CPA retires its built-in /v0/management endpoints on 2027-01-01; the
+  // plugin's own endpoints above are unaffected. Config reads and writes
+  // use the v8 tree path of this plugin's config object. A v8 PATCH
+  // deep-merges objects and retains null, so removing a stored field
+  // takes an explicit DELETE of its path (see patchConfig).
+  var CONFIG_API = "/v8/management/config/plugins/configs/phoenix";
   var KEY_STORE = "phoenix-management-key";
 
   var key = "";
@@ -1895,7 +1900,7 @@
   // reasons unrelated to the name, which the plugin applies anyway, so its
   // result only updates the page.
   function saveAccountName(account, note) {
-    return api("PATCH", "/v0/management/auth-files/fields", { name: account.name, note: note }).then(function () {
+    return api("PATCH", "/v8/management/credentials/fields", { name: account.name, note: note }).then(function () {
       (status.accounts || []).forEach(function (a) { if (a.name === account.name) a.note = note; });
       return api("POST", API + "/refresh", { auth_index: account.auth_index }).then(function (data) {
         if (data.status) { status = data.status; renderStatus(); }
@@ -1913,7 +1918,7 @@
   function accountFieldHost(input) { return saveHost(input); }
 
   // Account fields have no config input name: names go to CPA credentials,
-  // and weights patch a shared map built from the preceding queued save.
+  // and weights merge or delete their one account key in the config.
   // Dirty or pending fields survive polling, sorting and earlier saves.
   // Each field owns its result; the heading summarizes failures and progress.
   function saveAccountField(input, row) {
@@ -1940,10 +1945,17 @@
     input.accountPending = (input.accountPending || 0) + 1;
     saveQueue = saveQueue.then(function () {
       if (!weight) return saveAccountName(account, note).then(function () { say("saved", translate("save_saved")); });
-      var latest = rawConfig.account_weights;
-      var weights = latest && typeof latest === "object" ? JSON.parse(JSON.stringify(latest)) : {};
-      if (answer === "") delete weights[account.name]; else weights[account.name] = value;
-      return patchConfig({ account_weights: Object.keys(weights).length ? weights : null }).then(function (token) {
+      // A set weight merges its one account key; clearing deletes that
+      // key, since a deep-merging PATCH cannot remove it by omission.
+      var write;
+      if (answer === "") {
+        write = patchConfig({}, [["account_weights", account.name]]);
+      } else {
+        var weights = {};
+        weights[account.name] = value;
+        write = patchConfig({ account_weights: weights });
+      }
+      return write.then(function (token) {
         showApplied(say, token);
         return loadConfig();
       });
@@ -3831,7 +3843,10 @@
   // objects are sent whole, starting from the saved object to keep keys the
   // page does not show. intent, from captureIntent, holds the values to
   // save; without it the inputs are read as they are now.
-  function buildPatch(top, intent) {
+  // Builds the patch for one top-level key. Stored fields the save
+  // removes are collected in deletions as path segment arrays, since a
+  // deep-merging PATCH cannot remove them by omission.
+  function buildPatch(top, intent, deletions) {
     var patch = {};
     if (intent && !intent.submitted) intent.submitted = [];
     var base = rawConfig[top];
@@ -3852,6 +3867,7 @@
           var parts = input.name.split(".");
           var parent = getPath(patch, parts.slice(0, -1).join("."));
           if (parent) delete parent[parts[parts.length - 1]];
+          if (deletions) deletions.push(parts);
           if (intent) intent.submitted.push(input);
           return;
         }
@@ -3901,10 +3917,10 @@
     if (top === "cpa_base_url" && !patch[top]) patch[top] = "http://127.0.0.1:8317";
     if (top === "mcp_listen" && !patch[top]) patch[top] = "127.0.0.1:8318";
     // A fixed offset from older versions is removed so the time zone follows CPA.
-    if (rawConfig.timezone_offset_hours !== undefined) patch.timezone_offset_hours = null;
+    if (deletions && rawConfig.timezone_offset_hours !== undefined) deletions.push(["timezone_offset_hours"]);
     // The single switches are replaced by recovery_notify and reset_reminder.
-    if (top === "recovery_notify" && rawConfig.notify_recovery !== undefined) patch.notify_recovery = null;
-    if (top === "reset_reminder" && rawConfig.notify_reset_reminders !== undefined) patch.notify_reset_reminders = null;
+    if (deletions && top === "recovery_notify" && rawConfig.notify_recovery !== undefined) deletions.push(["notify_recovery"]);
+    if (deletions && top === "reset_reminder" && rawConfig.notify_reset_reminders !== undefined) deletions.push(["notify_reset_reminders"]);
     return patch;
   }
 
@@ -4166,12 +4182,12 @@
         say("failed", translate("api_key_refused"));
         return;
       }
-      var patch = {};
+      var patch = {}, deletions = [];
       tops.forEach(function (name) {
-        var part = buildPatch(name, intent);
+        var part = buildPatch(name, intent, deletions);
         Object.keys(part).forEach(function (k) { patch[k] = part[k]; });
       });
-      return patchConfig(patch).then(function (token) {
+      return patchConfig(patch, deletions).then(function (token) {
         // Once applied, the fields show the values the plugin uses.
         showApplied(say, token, check, /^mcp_/.test(top)).then(function (applied) { if (applied) refillSaved(intent); });
         return loadConfig();
@@ -4228,13 +4244,27 @@
     return saved >= 0 && !!applied && tokens.indexOf(applied) >= saved;
   }
 
-  // Writes a patch of the plugin config with a new token, and resolves to
-  // the token once CPA has saved it.
-  function patchConfig(patch) {
+  // Writes a patch of the plugin config with a new token, then deletes
+  // the stored fields at deletions (arrays of path segments): a v8 PATCH
+  // deep-merges and retains null, so omitting a field or sending null
+  // leaves the stored value in place. A path already gone answers 404
+  // not_found, which is the state the save wants. Resolves to the token
+  // once CPA has saved the patch and the deletions.
+  function patchConfig(patch, deletions) {
     var token = newConfigToken(), body = {};
     Object.keys(patch).forEach(function (name) { body[name] = patch[name]; });
     body.config_token = token;
     return api("PATCH", CONFIG_API, body).then(function () {
+      var chain = Promise.resolve();
+      (deletions || []).forEach(function (path) {
+        chain = chain.then(function () {
+          return api("DELETE", CONFIG_API + "/" + path.map(encodeURIComponent).join("/")).catch(function (err) {
+            if (err.message !== "not_found") throw err;
+          });
+        });
+      });
+      return chain;
+    }).then(function () {
       savedTokens.push(token);
       if (savedTokens.length > 200) savedTokens.shift();
       return token;

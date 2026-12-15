@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.19 - 2026-12-15
+
+- 管理页面改用 CPA 的 v8 管理接口：设置读写走 `/v8/management/config/plugins/configs/phoenix`，账号改名走 `/v8/management/credentials/fields`。CPA 内置的 `/v0/management` 接口将在 2027-01-01 退役，插件自己的接口不受影响。v8 配置写入是深合并、null 不删除字段，所以清除权重、webhook 请求头/成功条件和旧字段改为保存后显式 DELETE 对应路径；权重设置只合并单个账号的 key。需要 CPA 8.1.20 或更新版本（v8 接口自该版起可用）。
+
 ## 0.1.18 - 2026-12-11
 
 - 上游过载不再计入点火失败：OpenAI 返回 server_is_overloaded（502）或 CPA 因上游过载把凭证置于本地冷却（auth_unavailable）时，点火改为每 5 分钟重试一次，不计入连续失败、不触发 1 小时熔断，过载恢复后立即成功；之前是连续 3 次失败就熔断暂停 1 小时，过载期间反复发暂停通知。
