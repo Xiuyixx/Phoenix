@@ -192,6 +192,7 @@ func (p *Plugin) registration() registration {
 				field("critical_threshold", pluginapi.ConfigFieldTypeNumber, "第三档提醒阈值（剩余百分比） / Third alert threshold (percent remaining)"),
 				field("recovery_notify", pluginapi.ConfigFieldTypeObject, "额度恢复时通知，five_hour 和 seven_day 各取 off、all 或 after_exhausted / Recovery notifications, off, all or after_exhausted for five_hour and seven_day"),
 				field("reset_reminder", pluginapi.ConfigFieldTypeObject, "重置前提醒，five_hour 和 seven_day 各取 off、all 或 has_remaining / Reset reminders, off, all or has_remaining for five_hour and seven_day"),
+				field("reset_reminder_hours", pluginapi.ConfigFieldTypeObject, "重置前提醒提前多少小时，five_hour（0.5–4.5）和 seven_day（1–167）各最多 3 个 / Hours before a reset to remind, up to 3 each for five_hour (0.5–4.5) and seven_day (1–167)"),
 				field("timezone_offset_hours", pluginapi.ConfigFieldTypeNumber, "显示时间和点火时段使用的 UTC 偏移 / UTC offset for displayed times and ignition hours"),
 				field("poll_interval_seconds", pluginapi.ConfigFieldTypeInteger, "主动查询间隔，对齐到整点 / Active query interval, aligned to the hour"),
 				field("passive_skip_seconds", pluginapi.ConfigFieldTypeInteger, "整点前多少秒内有被动数据时跳过主动查询，0 为不跳过 / Skip the active query when passive data arrived this many seconds before the slot; 0 never skips"),
