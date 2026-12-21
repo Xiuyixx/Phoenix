@@ -17,7 +17,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -26,4 +26,5 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./internal/...
       - run: go test ./internal/...
+      - run: go test -race ./internal/...
       - run: node --check internal/web/page.js
