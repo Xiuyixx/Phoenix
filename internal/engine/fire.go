@@ -233,13 +233,18 @@ func (e *Engine) igniteTarget(ctx context.Context, cfg config.Config, t target, 
 		fingerprint = e.credentialFingerprint(t.cred)
 	}
 
-	model, resp, err := e.execute(ctx, cfg, t)
+	model, resp, sent, err := e.execute(ctx, cfg, t)
 	if err == nil {
 		err = e.confirm(ctx, cfg, t, start, resp, manual)
 	}
 	now := e.now()
 	if err != nil {
 		d := failure.Diagnose(err)
+		if errors.Is(err, ignite.ErrModelList) {
+			// The model list could not be read from CPA, which says nothing
+			// of the account's credential or limits.
+			d.Reason = ""
+		}
 		if manual {
 			// Record the failure text so the panel keeps showing why the
 			// tap failed. Only the display fields change: the automatic
@@ -311,7 +316,13 @@ func (e *Engine) igniteTarget(ctx context.Context, cfg config.Config, t target, 
 		}
 		return err
 	}
-	ignite.RecordSuccess(ts, model, now)
+	// The success counts from when the request that worked was sent, when
+	// its window started, not from the end of its stream and confirmation.
+	succeeded := now
+	if !sent.IsZero() && sent.Before(now) {
+		succeeded = sent
+	}
+	ignite.RecordSuccess(ts, model, succeeded)
 	e.dirty = true
 	e.noteCredentialOK(ctx, t.cred, sourceIgnite)
 	resetText := "未知"
@@ -346,8 +357,9 @@ func (e *Engine) group(key string) (GroupView, bool) {
 
 // execute sends the ignition request with the newest candidate model. It
 // tries the next candidate when CPA rejects a model for the pinned
-// credential, and once per ignition when the provider refuses a model.
-func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (string, pluginapi.HostModelExecutionResponse, error) {
+// credential, and once per ignition when the provider refuses a model. sent
+// is when the request that worked was sent, zero when none did.
+func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (string, pluginapi.HostModelExecutionResponse, time.Time, error) {
 	var empty pluginapi.HostModelExecutionResponse
 	spec := providers.Lookup(t.group.Provider)
 	override := configuredModel(cfg, t.group.Provider, t.group.SourceLabel)
@@ -363,11 +375,11 @@ func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (stri
 		// Keep igniting with the last working model while the list is unavailable.
 		candidates = []string{ts.LastModel}
 	case err != nil:
-		return "", empty, err
+		return "", empty, time.Time{}, fmt.Errorf("%w：%w", ignite.ErrModelList, err)
 	default:
 		candidates, err = providers.Candidates(spec, t.group.SourceLabel, override, available)
 		if err != nil {
-			return "", empty, fmt.Errorf("%w: %v", ignite.ErrNoModel, err)
+			return "", empty, time.Time{}, fmt.Errorf("%w: %v", ignite.ErrNoModel, err)
 		}
 	}
 	if override == "" {
@@ -381,16 +393,17 @@ func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (stri
 	refused := ""
 	for i, model := range candidates {
 		if ctx.Err() != nil || e.stopping() {
-			return model, empty, context.Canceled
+			return model, empty, time.Time{}, context.Canceled
 		}
 		protocol, body, err := providers.Request(spec, model)
 		if err != nil {
-			return "", empty, err
+			return "", empty, time.Time{}, err
 		}
 		forced := t.cred.HostProvider
 		if forced == "" {
 			forced = t.group.Provider
 		}
+		sent := e.now()
 		resp, err := e.executeStream(ctx, t, pluginapi.HostModelExecutionRequest{
 			EntryProtocol:  protocol,
 			ExitProtocol:   protocol,
@@ -404,7 +417,7 @@ func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (stri
 			if refused != "" {
 				e.noteRefused(t, refused, model)
 			}
-			return model, resp, nil
+			return model, resp, sent, nil
 		}
 		if ignite.Classify(err) == ignite.Unsupported {
 			lastErr = err
@@ -426,12 +439,12 @@ func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (stri
 			}
 			err = fmt.Errorf("%w；此前 %s 被上游拒绝%s", err, refused, status)
 		}
-		return model, resp, err
+		return model, resp, time.Time{}, err
 	}
 	if refused != "" {
-		return "", empty, fmt.Errorf("%w（%s 被上游拒绝：%v；最后一次：%v）", ignite.ErrNoModel, refused, refusedErr, lastErr)
+		return "", empty, time.Time{}, fmt.Errorf("%w（%s 被上游拒绝：%v；最后一次：%v）", ignite.ErrNoModel, refused, refusedErr, lastErr)
 	}
-	return "", empty, fmt.Errorf("%w（最后一次：%v）", ignite.ErrNoModel, lastErr)
+	return "", empty, time.Time{}, fmt.Errorf("%w（最后一次：%v）", ignite.ErrNoModel, lastErr)
 }
 
 // refusedFor is how long a model the provider refused for a quota group is

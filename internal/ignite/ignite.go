@@ -71,19 +71,43 @@ func epoch(t time.Time) float64 {
 	return float64(t.UnixNano()) / 1e9
 }
 
-// HeldUntil returns the end of the post-success hold or of the retry delay,
-// or the zero time when the target is not held.
+// maxIgnitionWait caps the post-success hold and the retry delay at a day.
+// Ignition fires at most once per quota window, so a longer wait means
+// nothing, and a very long one would overflow time.Duration.
+const maxIgnitionWait = 24 * time.Hour
+
+// waitDuration is seconds as a duration, capped at maxIgnitionWait; a
+// negative or absurd value from the configuration cannot overflow.
+func waitDuration(seconds int) time.Duration {
+	if seconds <= 0 {
+		return 0
+	}
+	if seconds > int(maxIgnitionWait/time.Second) {
+		return maxIgnitionWait
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// HeldUntil returns the later end of the post-success hold and of the retry
+// delay that is still ahead of now, or the zero time when the target is not
+// held. A stored retry time further than maxIgnitionWait ahead counts as
+// that far, so a wait recorded under a longer setting cannot park the
+// target for longer than a day.
 func (s Schedule) HeldUntil(ts *store.TargetState, now time.Time) time.Time {
+	var held time.Time
 	if ts.LastSuccessEpoch > 0 {
-		hold := epochTime(ts.LastSuccessEpoch).Add(time.Duration(s.Cfg.PostSuccessHoldSeconds) * time.Second)
+		hold := epochTime(ts.LastSuccessEpoch).Add(waitDuration(s.Cfg.PostSuccessHoldSeconds))
 		if now.Before(hold) {
-			return hold
+			held = hold
 		}
 	}
-	if retry := epochTime(ts.RetryAtEpoch); retry.After(now) {
-		return retry
+	if retry := epochTime(ts.RetryAtEpoch); retry.After(now) && retry.After(held) {
+		held = retry
 	}
-	return time.Time{}
+	if cap := now.Add(maxIgnitionWait); held.After(cap) {
+		held = cap
+	}
+	return held
 }
 
 // retryAt returns the pending retry time, if any. It leaves out the
@@ -197,9 +221,11 @@ func ClearFailures(ts *store.TargetState) {
 	ts.CircuitNotifiedUntilEpoch = 0
 }
 
-// RecordSuccess stores a confirmed ignition.
-func RecordSuccess(ts *store.TargetState, model string, now time.Time) {
-	ts.LastSuccessEpoch = epoch(now)
+// RecordSuccess stores a confirmed ignition whose request was sent at sent,
+// when the window it started began, so the post-success hold does not drift
+// later by the stream and confirmation time of every ignition.
+func RecordSuccess(ts *store.TargetState, model string, sent time.Time) {
+	ts.LastSuccessEpoch = epoch(sent)
 	ts.LastModel = model
 	ts.LastError = ""
 	ClearFailures(ts)
@@ -287,14 +313,14 @@ func IsOverload(err error) bool {
 // the provider comes back, instead of sitting out an hour-long pause.
 func (s Schedule) RecordFailure(ts *store.TargetState, now time.Time, err error) FailureOutcome {
 	if wait, ok := CooldownWait(err); ok && !s.recentCooldown(ts, now) {
-		delay := wait + time.Duration(s.Cfg.GraceSeconds)*time.Second
+		delay := min(wait+waitDuration(s.Cfg.GraceSeconds), maxIgnitionWait)
 		ts.LastError = truncate(errorText(err), 500)
 		ts.LastFailureEpoch = epoch(now)
 		ts.RetryAtEpoch = epoch(now.Add(delay))
 		return FailureOutcome{RetryIn: delay, Cooldown: true}
 	}
 	if IsOverload(err) {
-		delay := time.Duration(s.Cfg.FailureRetrySeconds) * time.Second
+		delay := waitDuration(s.Cfg.FailureRetrySeconds)
 		ts.LastError = truncate(errorText(err), 500)
 		ts.LastFailureEpoch = epoch(now)
 		ts.RetryAtEpoch = epoch(now.Add(delay))
@@ -318,10 +344,11 @@ func (s Schedule) RecordFailure(ts *store.TargetState, now time.Time, err error)
 		ts.CircuitNotifiedUntilEpoch = untilEpoch
 		return FailureOutcome{CircuitOpened: true, NotifyCircuit: notify, Until: until}
 	}
-	delay := time.Duration(s.Cfg.FailureRetrySeconds) * time.Second
-	for i := 1; i < ts.ConsecutiveFailures; i++ {
-		delay *= time.Duration(s.Cfg.FailureBackoffMultiplier)
+	delay := waitDuration(s.Cfg.FailureRetrySeconds)
+	for i := 1; i < ts.ConsecutiveFailures && delay < maxIgnitionWait; i++ {
+		delay *= time.Duration(min(max(1, s.Cfg.FailureBackoffMultiplier), 100))
 	}
+	delay = min(delay, maxIgnitionWait)
 	ts.RetryAtEpoch = epoch(now.Add(delay))
 	return FailureOutcome{RetryIn: delay}
 }
@@ -385,6 +412,11 @@ var ErrNotConfirmed = errors.New("点火请求已返回，但未确认到新的�
 // ErrNoModel means CPA rejected every candidate model for the credential.
 var ErrNoModel = errors.New("候选点火模型都不能用于该凭证")
 
+// ErrModelList wraps the error of a model list that could not be read when
+// no model was left to try: a problem between Phoenix and CPA, which says
+// nothing of the account's credential or limits.
+var ErrModelList = errors.New("读取模型列表失败")
+
 var hardStatuses = map[int]bool{400: true, 401: true, 403: true, 404: true, 409: true, 422: true, 429: true}
 
 // Classify sorts an ignition error into Transient, Hard or Unsupported.
@@ -394,6 +426,9 @@ func Classify(err error) Kind {
 	}
 	if errors.Is(err, ErrNotConfirmed) || errors.Is(err, ErrNoModel) {
 		return Hard
+	}
+	if errors.Is(err, ErrModelList) {
+		return Transient
 	}
 	text := strings.ToLower(err.Error())
 	// CPA's scheduler answers "auth_not_found" when the pinned credential
@@ -406,8 +441,14 @@ func Classify(err error) Kind {
 	if strings.Contains(text, "are cooling down") || strings.Contains(text, "auth_unavailable") {
 		return Transient
 	}
-	if hardStatuses[host.StatusOf(err)] {
-		return Hard
+	// A status decides alone: a server error is temporary whatever its body
+	// says. The wording counts only for an error without a status. The CPA
+	// markers above are no provider response, so they are read first.
+	if status := host.StatusOf(err); status != 0 {
+		if hardStatuses[status] {
+			return Hard
+		}
+		return Transient
 	}
 	for _, marker := range []string{
 		"http 400", "http 401", "http 403", "http 404", "http 409", "http 422", "http 429",

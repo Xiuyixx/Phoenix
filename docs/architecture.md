@@ -19,6 +19,7 @@ Phoenix 是用 Go 编写、以 `-buildmode=c-shared` 构建的 CPA 原生插件�
 | `internal/ignite` | 点火时间计算、滑动重置判断、失败分类和失败保护 |
 | `internal/failure` | 把点火和额度查询的上游错误分成凭证失效、账号停用、限流，并提炼一句话摘要 |
 | `internal/notify` | Telegram、Bark 和 webhook 发送、额度提醒、Did Codex Reset 转发 |
+| `internal/redact` | 从上游错误、凭证通知和 webhook 响应中去掉凭证字段、Bearer/Basic 凭证、JWT 和地址中的用户名密码 |
 | `internal/release` | 读取 GitHub 上的最新 Release，比较版本号 |
 | `internal/store` | `state.json`、额度历史和实例锁 |
 | `internal/web` | 管理页面，HTML、CSS、JS 分文件编辑，运行时合成一个文档 |
@@ -425,7 +426,7 @@ Bark 请求为 `GET {bark_url}/{标题}/{正文}?group&level&icon&url`，标题�
 
 每条消息按位置转义占位符：地址中用与 Bark 相同的百分号编码，请求体按 `Content-Type` 做 JSON 字符串转义或表单编码，其他类型原样填入，请求头中把换行换成空格。没有写 `Content-Type` 时，把占位符换成一个单词后是合法 JSON 的请求体按 JSON 发送，其余按纯文本发送，所以 `[Phoenix] {{text}}` 这样的文本不会被当成 JSON；请求体为空时发送内置 JSON（`source` 加上全部占位符，字段顺序固定）。`{{priority}}` 由 Bark 的级别换算：`timeSensitive` 为 `high`，其余为 `normal`；`{{kind}}` 取自 `Message.Kind`。
 
-webhook 响应最多读 64 KB。非 2xx 视为失败；设置了 `success_json` 时，响应还必须是 JSON 对象，并且其中每个指定的顶层字段都等于期望值。期望值先经过一次 JSON 编码和解码再比较，所以 YAML 中的整数 `0` 与响应中的 `0.0` 相等。错误和测试结果中的响应文字会去掉 `*url.Error` 带的请求地址，并把地址、较长的路径段和查询参数值、请求头的值，以及 JSON 请求体中较长的字符串（例如 ntfy 的 topic）替换为 `[redacted]`，因为这些位置常带有 token。
+webhook 响应最多读 64 KB。非 2xx 视为失败；设置了 `success_json` 时，响应还必须是 JSON 对象，并且其中每个指定的顶层字段都存在且等于期望值，期望为 `null` 时响应为 `null` 或缺少该字段都算失败。期望值先经过一次 JSON 编码和解码再比较，所以 YAML 中的整数 `0` 与响应中的 `0.0` 相等。错误和测试结果中的响应文字会去掉 `*url.Error` 带的请求地址，并把地址、地址中的用户名和密码、较长的路径段和查询参数值、请求头的值、JSON 请求体中较长的字符串（例如 ntfy 的 topic）替换为 `[redacted]`，响应中回显的凭证字段值也由 `internal/redact` 遮掉，因为这些位置常带有 token。
 
 通知文字在 `internal/notify/text.go`（英文列与部分中文标题）与 `internal/notify/phoenix.go`（中文 Phoenix 文案：单个表情标题与账号 / 模型 / 5H / 7D / 状态 / 时间逐行字段）中，按 `state.json` 的 `language` 选择。语言由管理页面上报：推送时没有打开的页面，所以使用最近一次上报的语言，没有上报过时使用中文。窗口名在通知中始终写作 `5h`、`7d`。日期时间都由 `notify.FormatTime` 按配置的时区和通知语言写成“月/日 星期 时:分”，如 `11/23 周一 03:00`、`11/23 Mon 03:00`，与页面一致。Did Codex Reset 的跳转链接按语言指向中文版或英文版的历史页面。
 
@@ -441,7 +442,7 @@ Did Codex Reset 每 `poll_seconds` 秒（最少 300 秒，对齐时间边界）�
 
 | 文件 | 内容 |
 | --- | --- |
-| `state.json` | `groups`：每个窗口的通知基线和最近一次成功主动查询确认的窗口集合；`scheduler`：每个额度组的点火状态；`codex_reset_updates`：已见记录和已推送的排期；`cooldown_notices`：已提醒的过期冷却；`language`：通知语言；`plans`：各账号的原始套餐值、上次单独读取套餐的时间、上次主动查询的窗口、重读截止时间和待发送的套餐变化通知；`credentials`：各账号的凭证问题、指纹和通知状态（见“凭证问题”）。写入临时文件后替换 |
+| `state.json` | `groups`：每个窗口的通知基线和最近一次成功主动查询确认的窗口集合；`scheduler`：每个额度组的点火状态；`codex_reset_updates`：已见记录和已推送的排期；`cooldown_notices`：已提醒的过期冷却；`language`：通知语言；`plans`：各账号的原始套餐值、上次单独读取套餐的时间、上次主动查询的窗口、重读截止时间和待发送的套餐变化通知；`credentials`：各账号的凭证问题、指纹和通知状态（见“凭证问题”）。写入随机名的临时文件、落盘后改名替换；读不出时不覆盖原文件、稍后重试，无法解析时先把原文件改名为 `state.json.corrupt-<时间>` 留底再以空状态重建 |
 | `history/YYYY-MM-DD.jsonl` | 按 UTC 日期分文件的额度样本和事件 |
 | `instance.lock` | 实例锁 |
 

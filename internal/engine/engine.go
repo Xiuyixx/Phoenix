@@ -404,11 +404,18 @@ func (e *Engine) openStores(cfg config.Config) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("创建数据目录 %s 失败: %w", dir, err)
 	}
-	e.stateFile = &store.StateFile{Path: filepath.Join(dir, "state.json")}
-	state, _, err := e.stateFile.Load()
-	if err != nil {
-		e.logf("warn", "%v", err)
+	stateFile := &store.StateFile{Path: filepath.Join(dir, "state.json")}
+	state, _, err := stateFile.Load()
+	corrupt := err != nil && errors.Is(err, store.ErrStateCorrupt) && state != nil
+	if err != nil && !corrupt || state == nil {
+		// state.json exists but could not be read: ending the run keeps an
+		// empty state from being saved over it, and supervise retries.
+		if err == nil {
+			err = store.ErrStateUnreadable
+		}
+		return fmt.Errorf("读取 state.json 失败，稍后重试：%w", err)
 	}
+	e.stateFile = stateFile
 	e.state = state
 	e.history = &store.History{Dir: filepath.Join(dir, "history")}
 	e.mu.Lock()
@@ -431,6 +438,13 @@ func (e *Engine) openStores(cfg config.Config) error {
 		e.alerts.Lang = e.language()
 	}
 	e.loadRecentEvents()
+	if corrupt {
+		// After the recent events are read back, so the event is held once.
+		// The original file was renamed aside, so the empty state may be
+		// saved in its place.
+		e.addEvent("error", "error", "", fmt.Sprintf("state.json 无法解析，已用空状态重建：%v", err))
+		e.dirty = true
+	}
 	return nil
 }
 

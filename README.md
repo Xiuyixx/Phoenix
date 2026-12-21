@@ -247,7 +247,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | `ignition.start_hour` / `ignition.end_hour` | 自动点火每日开始 / 结束小时，默认 `7` / `22`。 |
 | `ignition.end_grace_minutes` | 每日结束后的宽限分钟，默认 `30`。 |
 | `ignition.grace_seconds` | 额度窗口重置后等待的秒数，默认 `3`。 |
-| `ignition.failure_retry_seconds` | 点火瞬时失败后的重试间隔（秒），默认 `300`。 |
+| `ignition.failure_retry_seconds` | 点火瞬时失败后的重试间隔（秒），默认 `300`，最长 `86400`（一天）；`ignition.post_success_hold_seconds`（点火成功后的保持秒数）同样最长一天。 |
 | `ignition.max_transient_failures` | 点火熔断前的瞬时失败上限，默认 `3`。 |
 | `providers.<服务>.monitor` / `.ignite` / `.model` / `.groups` | 每服务的监控开关、自动点火开关、点火模型与点火额度组。Codex 与 Claude 默认点火开启，Antigravity 默认关闭、开启后默认只点 `Gemini` 组；Kimi 与 Grok 不点火。 |
 | `codex_reset_updates` | Did Codex Reset 转发：`enabled`（默认关闭）、`poll_seconds`（默认 `300`）、`notify_current_pending`。 |

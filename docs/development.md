@@ -33,7 +33,7 @@ node --test internal/web/page_test.cjs
 - 版本号比较，以及读取最新 Release 时的成功、限流、无效响应和非数字标签；
 - 配置中 `account_weights` 的校验，Codex、Claude 和 Antigravity 的套餐名称和默认权重；
 - 插件 RPC：注册、管理接口、页面、状态中不含密钥；
-- 实例锁互斥，以及从 CPA 配置读取插件目录。
+- 实例锁互斥，以及从 CPA 配置读取插件目录；`state.json` 读不出时不覆盖、损坏时改名留底，历史扫描跳过超过 1 MiB 的行，新周期首个低读数照常提醒，脱敏与申诉链接白名单，读数与配置拒绝 NaN、无穷大和越界时间。
 
 ## 构建
 

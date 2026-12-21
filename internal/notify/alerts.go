@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/Xiuyixx/Phoenix/internal/config"
+	"github.com/Xiuyixx/Phoenix/internal/failure"
 	"github.com/Xiuyixx/Phoenix/internal/quota"
+	"github.com/Xiuyixx/Phoenix/internal/redact"
 	"github.com/Xiuyixx/Phoenix/internal/store"
 )
 
@@ -546,6 +548,11 @@ func (a *Alerts) ProcessGroup(ctx context.Context, st *store.State, g Group, now
 	var reminders []reminder
 
 	for _, w := range g.Windows {
+		if math.IsNaN(w.Remaining) || math.IsInf(w.Remaining, 0) {
+			// No reading: it must not enter the baseline, which JSON
+			// cannot store, or count as the lowest of the cycle.
+			continue
+		}
 		current := a.Severity(w.Remaining)
 		exhausted := w.Remaining <= ExhaustedRemaining
 		long := !w.Reset.IsZero() && w.Reset.Sub(now) > 24*time.Hour
@@ -572,6 +579,13 @@ func (a *Alerts) ProcessGroup(ctx context.Context, st *store.State, g Group, now
 			old.Long = true
 		}
 		sevenDay := SevenDayClass(w, old)
+		ended := cycleEnded(old, w, now)
+		if ended {
+			// A new cycle is notified on its own: its first reading may
+			// already be below a threshold the ended cycle was notified
+			// for, or below a lower one.
+			old.NotifiedSeverity = SeverityNormal
+		}
 		notified := old.NotifiedSeverity
 		if notified == "" {
 			notified = SeverityNormal
@@ -586,7 +600,7 @@ func (a *Alerts) ProcessGroup(ctx context.Context, st *store.State, g Group, now
 			old.NotifiedSeverity = current
 		}
 
-		if cycleEnded(old, w, now) {
+		if ended {
 			if !unusedCycle(old) {
 				old.PendingRecovery = &store.PendingRecovery{At: now.Unix(), Previous: endedCycle(old, now), Exhausted: old.Exhausted}
 			}
@@ -762,6 +776,14 @@ type Problem struct {
 // (KindCredential), account disabled by the provider (KindSuspended) or
 // rate limited during ignition (KindRateLimited).
 func CredentialMessage(lang string, g Group, p Problem, loc *time.Location, now time.Time) Message {
+	// The code, summary and appeal link come from the provider's error, or
+	// from state saved before they were filtered: credentials are left
+	// out, and only an allowlisted appeal form is shown and used as the
+	// jump link.
+	p.Code, p.Summary = redact.Text(p.Code), redact.Text(p.Summary)
+	if p.AppealURL = redact.Text(strings.TrimSpace(p.AppealURL)); !failure.AllowedAppealURL(p.AppealURL) {
+		p.AppealURL = ""
+	}
 	if lang != LangEN {
 		// Phoenix style (v0.0.18): single-emoji title and the 账号 / 模型 /
 		// 状态 / 时间 body.
