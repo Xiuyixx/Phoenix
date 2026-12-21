@@ -1717,3 +1717,12 @@ test("the card foot names the reading source and when it was read", () => {
   assert.equal(passive.children[1].text, "被动读取于 5 分钟前");
   assert.equal(ctx.freshness({ windows: [] }), null);
 });
+
+test("timetable ignition slots run every 5 hours from start to end", () => {
+  const ctx = context(["ignitionSlots"]);
+  assert.deepEqual([...ctx.ignitionSlots({ start_hour: 7, end_hour: 22 })], [7, 12, 17, 22]);
+  assert.deepEqual([...ctx.ignitionSlots({ start_hour: 7, end_hour: 21 })], [7, 12, 17]);
+  // An end not after the start is on the next day.
+  assert.deepEqual([...ctx.ignitionSlots({ start_hour: 22, end_hour: 7 })], [22, 3]);
+  assert.deepEqual([...ctx.ignitionSlots({ start_hour: 7, end_hour: 7 })], [7, 12, 17, 22, 3]);
+});

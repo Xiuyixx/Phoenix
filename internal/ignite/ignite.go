@@ -1,9 +1,14 @@
 // Package ignite decides when to start the next 5-hour quota window and keeps
 // the failure protection state.
 //
-// A 5-hour window starts with the first request after a reset. Phoenix
-// sends a minimal request at reset plus a grace period, inside a daily time
-// window, so that the next window starts right away.
+// A 5-hour window starts with the first request after a reset. In reset
+// mode Phoenix sends a minimal request at reset plus a grace period, inside
+// a daily time window, so that the next window starts right away. In
+// timetable mode it sends one at fixed times of day, every 5 hours from
+// start_hour to end_hour, whether the window runs then or not: a request
+// into a running window leaves its reset as it is, and one after the reset
+// starts a new window, so that the windows of all accounts start at the
+// same times of day.
 package ignite
 
 import (
@@ -36,6 +41,156 @@ const (
 type Schedule struct {
 	Cfg config.Ignition
 	Loc *time.Location
+}
+
+// Timetable reports whether the schedule runs on fixed times of day.
+func (s Schedule) Timetable() bool { return s.Cfg.Timetable() }
+
+// The ignition slots of a day are SlotInterval apart from start_hour, the
+// last one not after end_hour. A target is ignited within SlotTolerance of
+// a slot or waits for the next one: the tolerance covers a reset that
+// falls a little after the slot, such as the grace seconds an earlier
+// ignition added, and a retry after a failure. A slot missed by more than
+// the tolerance is not made up for.
+const (
+	SlotInterval  = 5 * time.Hour
+	SlotTolerance = 10 * time.Minute
+)
+
+// SendMargin is the last part of a slot's tolerance that the schedule
+// leaves to the model list and the request itself: a request is planned
+// SendMargin before the end of the tolerance at the latest (sendBy), so a
+// timer that wakes a little late or a slow model list still gets it out
+// within the tolerance.
+const SendMargin = time.Minute
+
+// windowLength is the length of the 5-hour window a successful ignition
+// started.
+const windowLength = 5 * time.Hour
+
+// successResetSlack is how far the reset of the window a success started
+// may lie before 5 hours after that success was recorded (when its
+// confirmation finished) and still count as that window's reset.
+const successResetSlack = 2 * time.Minute
+
+// endHour is end_hour counted from the start of the day of start_hour:
+// end_hour, or end_hour plus 24 when it is not after start_hour, so that
+// the hours run on into the next day. The hours, not the times they fall
+// at, decide: on a day when a daylight saving change skips end_hour, the
+// hours still end on that day.
+func (s Schedule) endHour() int {
+	if s.Cfg.EndHour <= s.Cfg.StartHour {
+		return s.Cfg.EndHour + 24
+	}
+	return s.Cfg.EndHour
+}
+
+// slot is one ignition slot: at is its time, close the end of its
+// tolerance and sendBy the latest time a request is planned at
+// (SendMargin before close).
+type slot struct {
+	at, close, sendBy time.Time
+}
+
+// SlotHours returns the hours of the slots of a day, counted from the
+// start of the day of start_hour: start_hour and every SlotInterval after
+// it, not after end_hour (endHour, plus 24 when the hours run into the
+// next day) and before the next day's start_hour, which starts the next
+// day's slots. An hour of 24 or more is on the next day. The settings
+// page lists the same hours (ignitionSlots in internal/web/page.js).
+func (s Schedule) SlotHours() []int {
+	var out []int
+	step := int(SlotInterval / time.Hour)
+	for hour := s.Cfg.StartHour; hour <= s.endHour() && hour < s.Cfg.StartHour+24; hour += step {
+		out = append(out, hour)
+	}
+	return out
+}
+
+// daySlots returns the slots of the ignition hours that start on the
+// local date of day, in order: the local wall-clock hours of SlotHours, so
+// a daylight saving change keeps the slots at the same local times. An
+// hour the change skips on that date has no slot, also when the change
+// skips only half an hour of it (Australia/Lord_Howe goes from 02:00 to
+// 02:30): time.Date moves the skipped time later, so a slot is one whose
+// time reads its hour and minute 0 on the clock. An hour the change
+// repeats has one slot, at the time time.Date gives it.
+func (s Schedule) daySlots(day time.Time) []slot {
+	var out []slot
+	for _, hour := range s.SlotHours() {
+		at := time.Date(day.Year(), day.Month(), day.Day(), hour, 0, 0, 0, s.Loc)
+		if at.Hour() != hour%24 || at.Minute() != 0 || at.Second() != 0 {
+			continue
+		}
+		if len(out) > 0 && !at.After(out[len(out)-1].at) {
+			continue
+		}
+		out = append(out, slot{at: at, close: at.Add(SlotTolerance), sendBy: at.Add(SlotTolerance - SendMargin)})
+	}
+	return out
+}
+
+// Slots returns the ignition slots of the hours that start on the local
+// date of day, in UTC.
+func (s Schedule) Slots(day time.Time) []time.Time {
+	var out []time.Time
+	for _, sl := range s.daySlots(day.In(s.Loc)) {
+		out = append(out, sl.at.UTC())
+	}
+	return out
+}
+
+// slotsAround returns the slots from the day before from to the third day
+// after until, in order, each once: a slot at end_hour equal to
+// start_hour ends one day's hours and starts the next.
+func (s Schedule) slotsAround(from, until time.Time) []slot {
+	local := from.In(s.Loc)
+	days := 3
+	if until.After(from) {
+		days += int(until.Sub(from) / (24 * time.Hour))
+	}
+	var out []slot
+	var prev time.Time
+	for offset := -1; offset <= days; offset++ {
+		day := time.Date(local.Year(), local.Month(), local.Day()+offset, 12, 0, 0, 0, s.Loc)
+		for _, sl := range s.daySlots(day) {
+			if !sl.at.After(prev) {
+				continue
+			}
+			prev = sl.at
+			out = append(out, sl)
+		}
+	}
+	return out
+}
+
+// nextSlot returns the first slot after t, or the zero time when none is
+// found (never for a valid setting).
+func (s Schedule) nextSlot(t time.Time) time.Time {
+	for _, sl := range s.slotsAround(t, t) {
+		if sl.at.After(t) {
+			return sl.at.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// InSlot reports whether now lies within the tolerance of a slot: from the
+// slot to SlotTolerance after it, both included. An automatic timetable
+// ignition sends a request only then, checked right before each request
+// goes out, after the model list and a refused candidate too.
+func (s Schedule) InSlot(now time.Time) bool {
+	local := now.In(s.Loc)
+	// A slot of the hours that started yesterday can fall today.
+	for offset := -1; offset <= 0; offset++ {
+		day := time.Date(local.Year(), local.Month(), local.Day()+offset, 12, 0, 0, 0, s.Loc)
+		for _, sl := range s.daySlots(day) {
+			if !now.Before(sl.at) && !now.After(sl.close) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s Schedule) bounds(now time.Time) (localNow, start, end time.Time) {
@@ -90,9 +245,10 @@ func waitDuration(seconds int) time.Duration {
 
 // HeldUntil returns the later end of the post-success hold and of the retry
 // delay that is still ahead of now, or the zero time when the target is not
-// held. A stored retry time further than maxIgnitionWait ahead counts as
-// that far, so a wait recorded under a longer setting cannot park the
-// target for longer than a day.
+// held. In timetable mode the retry delay ends at the next slot after the
+// failure at the latest (RetryEnd). A stored retry time further than
+// maxIgnitionWait ahead counts as that far, so a wait recorded under a
+// longer setting cannot park the target for longer than a day.
 func (s Schedule) HeldUntil(ts *store.TargetState, now time.Time) time.Time {
 	var held time.Time
 	if ts.LastSuccessEpoch > 0 {
@@ -101,13 +257,38 @@ func (s Schedule) HeldUntil(ts *store.TargetState, now time.Time) time.Time {
 			held = hold
 		}
 	}
-	if retry := epochTime(ts.RetryAtEpoch); retry.After(now) && retry.After(held) {
+	if retry := s.RetryEnd(ts); retry.After(now) && retry.After(held) {
 		held = retry
 	}
 	if cap := now.Add(maxIgnitionWait); held.After(cap) {
 		held = cap
 	}
 	return held
+}
+
+// RetryEnd returns when the retry delay or the open circuit of ts ends. In
+// timetable mode it is not after the first slot after the failure
+// (LastFailureEpoch): no failure holds a target past the next slot, which
+// tries it again, so a pause written in reset mode (until the next daily
+// start) also ends there. In reset mode it is RetryAtEpoch as recorded.
+func (s Schedule) RetryEnd(ts *store.TargetState) time.Time {
+	return s.capped(ts, epochTime(ts.RetryAtEpoch))
+}
+
+// CircuitEnd returns when the open circuit of ts ends, capped as RetryEnd
+// is, or the zero time when it was never opened.
+func (s Schedule) CircuitEnd(ts *store.TargetState) time.Time {
+	return s.capped(ts, epochTime(ts.CircuitOpenUntilEpoch))
+}
+
+func (s Schedule) capped(ts *store.TargetState, end time.Time) time.Time {
+	if !s.Timetable() || end.IsZero() || ts.LastFailureEpoch <= 0 {
+		return end
+	}
+	if next := s.nextSlot(epochTime(ts.LastFailureEpoch)); !next.IsZero() && end.After(next) {
+		return next
+	}
+	return end
 }
 
 // retryAt returns the pending retry time, if any. It leaves out the
@@ -120,8 +301,28 @@ func retryAt(ts *store.TargetState, now time.Time) time.Time {
 }
 
 // DueAt returns when the target should be ignited next. reset is the current
-// 5-hour reset time, or zero when unknown.
+// 5-hour reset time, or zero when unknown. In timetable mode it is the
+// first slot that has not ended, has no success of the target yet and is
+// not closed to it, however its window stands; a slot that passed without
+// an ignition, as while Phoenix was stopped, is not made up for. Within
+// the slot the request waits for the latest of the slot and reset, and
+// for 5 hours after the last success when no reset after the slot is
+// known or the known reset clearly predates the window that success
+// started, each only when it plus grace_seconds falls by sendBy
+// (SendMargin before the end of the tolerance), plus
+// grace_seconds: so the window an ignition at the previous slot started,
+// which resets a few seconds after this slot, is ignited after its reset.
+// A later one is left out, not clamped to the end: a reset that is wrong,
+// old, a placeholder or far ahead never delays the request past the slot
+// plus grace_seconds, nor skips the slot. A hold (HeldUntil) that ends
+// after sendBy skips the slot. The zero time means no slot was found,
+// which the search (up to three days after the end of a hold) rules out
+// for any valid setting.
 func (s Schedule) DueAt(ts *store.TargetState, reset, now time.Time) time.Time {
+	if s.Timetable() {
+		due, _ := s.dueTimetable(ts, reset, now)
+		return due
+	}
 	localNow, start, end := s.bounds(now)
 	if localNow.Before(start) {
 		return start.UTC()
@@ -160,10 +361,161 @@ func (s Schedule) DueAt(ts *store.TargetState, reset, now time.Time) time.Time {
 	return now
 }
 
+// Plan is DueAt that records, in timetable mode, the time planned within
+// its slot in ts when it is still to come, and closes a slot a hold or a
+// recorded failure gave up. It reports whether ts changed. The engine's
+// loop, which owns state.json, calls it. A time once planned within a
+// slot (PlanSlotEpoch, PlanDueEpoch) is kept or moved later, never
+// earlier: a reading that drops the reset the plan waited for does not
+// pull the request before that reset plus grace_seconds. In reset mode
+// Plan is DueAt and changes nothing.
+func (s Schedule) Plan(ts *store.TargetState, reset, now time.Time) (time.Time, bool) {
+	if !s.Timetable() {
+		return s.DueAt(ts, reset, now), false
+	}
+	closed := s.closeHeldSlot(ts, now)
+	if s.closeFailedSlot(ts, now) {
+		closed = true
+	}
+	due, at := s.dueTimetable(ts, reset, now)
+	if due.IsZero() || !due.After(now) {
+		return due, closed
+	}
+	slotEpoch, dueEpoch := float64(at.Unix()), epoch(due)
+	if ts.PlanSlotEpoch == slotEpoch && math.Abs(ts.PlanDueEpoch-dueEpoch) < 1e-3 {
+		return due, closed
+	}
+	ts.PlanSlotEpoch, ts.PlanDueEpoch = slotEpoch, dueEpoch
+	return due, true
+}
+
+// closeHeldSlot records in ClosedSlotEpoch the slot a hold (HeldUntil)
+// skips although it ends within the slot's tolerance, after sendBy: once
+// the hold is over, nothing else would tell that the slot was given up,
+// and a wake at, say, 12:09:31 after a retry planned for 12:09:30 would
+// send within the 12:00 slot after all. It reports whether ts changed.
+func (s Schedule) closeHeldSlot(ts *store.TargetState, now time.Time) bool {
+	hold := s.HeldUntil(ts, now)
+	if hold.IsZero() {
+		return false
+	}
+	last := epochTime(ts.LastSuccessEpoch)
+	for _, sl := range s.slotsAround(now, hold) {
+		if sl.close.Before(now) || !last.Before(sl.at) || !hold.After(sl.sendBy) || hold.After(sl.close) {
+			continue
+		}
+		if value := float64(sl.at.Unix()); ts.ClosedSlotEpoch != value {
+			ts.ClosedSlotEpoch = value
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// closeFailedSlot closes to the target the slot that a retry gave up when
+// the failure was recorded without a ClosedSlotEpoch, as in a state.json
+// written in reset mode: a failure within the slot's tolerance whose
+// retry (RetryEnd) ends after the slot's sendBy skipped the slot, and
+// once that retry is over, as after a restart at 12:09:31 for a failure
+// at 12:04:30 retried at 12:09:30, nothing else tells. Only the slot in
+// whose tolerance now falls is closed, when the target has no success
+// since it began. It reports whether ts changed.
+func (s Schedule) closeFailedSlot(ts *store.TargetState, now time.Time) bool {
+	if ts.LastFailureEpoch <= 0 || ts.RetryAtEpoch <= 0 {
+		return false
+	}
+	failed, retry := epochTime(ts.LastFailureEpoch), s.RetryEnd(ts)
+	last := epochTime(ts.LastSuccessEpoch)
+	for _, sl := range s.slotsAround(now, now) {
+		if now.Before(sl.at) || now.After(sl.close) || failed.Before(sl.at) || failed.After(sl.close) {
+			continue
+		}
+		if !last.Before(sl.at) || !retry.After(sl.sendBy) {
+			return false
+		}
+		if value := float64(sl.at.Unix()); ts.ClosedSlotEpoch != value {
+			ts.ClosedSlotEpoch = value
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// dueTimetable is DueAt in timetable mode, with the slot it falls in.
+func (s Schedule) dueTimetable(ts *store.TargetState, reset, now time.Time) (time.Time, time.Time) {
+	last := epochTime(ts.LastSuccessEpoch)
+	hold := s.HeldUntil(ts, now)
+	grace := time.Duration(s.Cfg.GraceSeconds) * time.Second
+	var lastEnd time.Time
+	if !last.IsZero() {
+		lastEnd = last.Add(windowLength)
+	}
+	// The hours that started yesterday can still run at now; three days
+	// after the end of the hold always hold a slot that fits, as every day
+	// has one at start_hour but for a daylight saving change that skips it.
+	for _, sl := range s.slotsAround(now, hold) {
+		if sl.close.Before(now) || !last.Before(sl.at) || ts.ClosedSlotEpoch == float64(sl.at.Unix()) {
+			continue
+		}
+		due := sl.at
+		if !reset.Before(due) && !reset.Add(grace).After(sl.sendBy) {
+			due = reset
+		}
+		// The last success is recorded when its confirmation finished,
+		// a little after the request that started the window, so its
+		// 5 hours end a little after the window's reset. A known reset
+		// near it is the window's end and wins, or every slot would
+		// drift later by the confirmation time; a reset well before it
+		// is a reading from before that success and does not.
+		if lastEnd.After(due) && !lastEnd.Add(grace).After(sl.sendBy) &&
+			(reset.Before(sl.at) || lastEnd.Sub(reset) > successResetSlack) {
+			due = lastEnd
+		}
+		due = due.Add(grace)
+		if due.After(sl.sendBy) {
+			// A grace_seconds longer than the tolerance allows still
+			// sends within the slot, at sendBy.
+			due = sl.sendBy
+		}
+		if ts.PlanSlotEpoch == float64(sl.at.Unix()) {
+			if plan := epochTime(ts.PlanDueEpoch); plan.After(due) && !plan.After(sl.sendBy) {
+				due = plan
+			}
+		}
+		if hold.After(due) {
+			if hold.After(sl.sendBy) {
+				continue
+			}
+			due = hold
+		}
+		if due.Before(now) {
+			due = now
+		}
+		return due.UTC(), sl.at
+	}
+	return time.Time{}, time.Time{}
+}
+
 // Observe records one 5-hour reset observation and returns whether the
 // window is a rolling placeholder. A fixed future reset clears the failure
 // state, because it shows that the window is running.
 func Observe(ts *store.TargetState, reset, now time.Time, passive bool) bool {
+	return Schedule{}.observe(ts, reset, now, passive)
+}
+
+// Observe is Observe under this schedule. In timetable mode a reading
+// changes no failure state: a retry or an open circuit ends when its time
+// is up (at the next slot at the latest) or with a success, whatever the
+// readings show, so a window that is running anyway does not end a pause
+// early. The rolling placeholder is still judged, for the display and the
+// confirmation of an ignition.
+func (s Schedule) Observe(ts *store.TargetState, reset, now time.Time, passive bool) bool {
+	return s.observe(ts, reset, now, passive)
+}
+
+func (s Schedule) observe(ts *store.TargetState, reset, now time.Time, passive bool) bool {
 	rolling := false
 	var resetEpoch *float64
 	if !reset.IsZero() {
@@ -189,7 +541,7 @@ func Observe(ts *store.TargetState, reset, now time.Time, passive bool) bool {
 		}
 	}
 	ts.RollingReset = rolling
-	if !rolling && !reset.IsZero() && reset.After(now) {
+	if !s.Timetable() && !rolling && !reset.IsZero() && reset.After(now) {
 		// A retry pending when the window rolls over survives into the
 		// new window, so a failure just before the reset is retried once
 		// instead of being dropped with the old cycle. A circuit pause
@@ -242,6 +594,9 @@ type FailureOutcome struct {
 	// Cooldown is true when the retry waits for a CPA cooldown and the
 	// failure was not counted.
 	Cooldown bool
+	// NextSlot is true in timetable mode when the retry runs at the next
+	// slot, cut to it or past this slot's sendBy, not within this slot.
+	NextSlot bool
 }
 
 // maxCooldownWait bounds the CPA cooldown that defers a retry. A longer
@@ -311,7 +666,20 @@ func IsOverload(err error) bool {
 // counting toward the circuit breaker. This keeps a long overload from
 // spamming pause notifications and lets the ignition succeed as soon as
 // the provider comes back, instead of sitting out an hour-long pause.
+//
+// In timetable mode hard errors and the last allowed transient error open
+// the circuit until the next slot, and no retry runs past it: a retry
+// that would end after the slot's sendBy closes the slot to the target
+// and runs at the next slot. The failures in a row are counted until a
+// success, so after max_transient_failures every failure opens the
+// circuit until the next slot, and only the first circuit of a run is
+// notified (NotifyCircuit, CircuitNotifiedUntilEpoch until a success).
+// A CPA cooldown and an upstream overload are waited out as in reset
+// mode, cut to the next slot the same way.
 func (s Schedule) RecordFailure(ts *store.TargetState, now time.Time, err error) FailureOutcome {
+	if s.Timetable() {
+		return s.recordFailureTimetable(ts, now, err)
+	}
 	if wait, ok := CooldownWait(err); ok && !s.recentCooldown(ts, now) {
 		delay := min(wait+waitDuration(s.Cfg.GraceSeconds), maxIgnitionWait)
 		ts.LastError = truncate(errorText(err), 500)
@@ -351,6 +719,75 @@ func (s Schedule) RecordFailure(ts *store.TargetState, now time.Time, err error)
 	delay = min(delay, maxIgnitionWait)
 	ts.RetryAtEpoch = epoch(now.Add(delay))
 	return FailureOutcome{RetryIn: delay}
+}
+
+// retryRunsNextSlot reports whether a retry at retry, recorded at now,
+// runs at the next slot rather than within the slot now falls in: it was
+// cut to the next slot, or it ends after this slot's sendBy, or now is
+// already past this slot's tolerance.
+func (s Schedule) retryRunsNextSlot(now, retry time.Time, capped bool) bool {
+	if capped {
+		return true
+	}
+	for _, sl := range s.slotsAround(now, now) {
+		if !now.Before(sl.at) && !now.After(sl.close) {
+			return retry.After(sl.sendBy)
+		}
+	}
+	return true
+}
+
+// recordFailureTimetable is RecordFailure in timetable mode.
+func (s Schedule) recordFailureTimetable(ts *store.TargetState, now time.Time, err error) FailureOutcome {
+	next := s.nextSlot(now)
+	if next.IsZero() {
+		next = s.NextDailyStart(now)
+	}
+	// capRetry is now plus delay, not after the next slot.
+	capped := false
+	capRetry := func(delay time.Duration) (time.Duration, float64) {
+		if at := now.Add(delay); at.After(next) {
+			delay, capped = next.Sub(now), true
+		}
+		return delay, epoch(now.Add(delay))
+	}
+	if wait, ok := CooldownWait(err); ok && !s.recentCooldown(ts, now) {
+		delay := wait + time.Duration(s.Cfg.GraceSeconds)*time.Second
+		ts.LastError = truncate(errorText(err), 500)
+		ts.LastFailureEpoch = epoch(now)
+		delay, ts.RetryAtEpoch = capRetry(delay)
+		s.closeHeldSlot(ts, now)
+		return FailureOutcome{RetryIn: delay, Cooldown: true, NextSlot: s.retryRunsNextSlot(now, epochTime(ts.RetryAtEpoch), capped)}
+	}
+	if IsOverload(err) {
+		delay := time.Duration(s.Cfg.FailureRetrySeconds) * time.Second
+		ts.LastError = truncate(errorText(err), 500)
+		ts.LastFailureEpoch = epoch(now)
+		delay, ts.RetryAtEpoch = capRetry(delay)
+		s.closeHeldSlot(ts, now)
+		return FailureOutcome{RetryIn: delay, NextSlot: s.retryRunsNextSlot(now, epochTime(ts.RetryAtEpoch), capped)}
+	}
+	ts.ConsecutiveFailures++
+	ts.LastError = truncate(errorText(err), 500)
+	ts.LastFailureEpoch = epoch(now)
+	if Classify(err) == Hard || ts.ConsecutiveFailures >= s.Cfg.MaxTransientFailures {
+		untilEpoch := epoch(next)
+		ts.CircuitOpenUntilEpoch = untilEpoch
+		ts.RetryAtEpoch = untilEpoch
+		ts.CircuitReason = truncate(errorText(err), 500)
+		notify := ts.CircuitNotifiedUntilEpoch == 0
+		if notify {
+			ts.CircuitNotifiedUntilEpoch = untilEpoch
+		}
+		return FailureOutcome{CircuitOpened: true, NotifyCircuit: notify, Until: next}
+	}
+	delay := time.Duration(s.Cfg.FailureRetrySeconds) * time.Second
+	for i := 1; i < ts.ConsecutiveFailures && delay < 24*time.Hour; i++ {
+		delay *= time.Duration(s.Cfg.FailureBackoffMultiplier)
+	}
+	delay, ts.RetryAtEpoch = capRetry(delay)
+	s.closeHeldSlot(ts, now)
+	return FailureOutcome{RetryIn: delay, NextSlot: s.retryRunsNextSlot(now, epochTime(ts.RetryAtEpoch), capped)}
 }
 
 // RecordCredentialFailure records a failure caused by the credential: the

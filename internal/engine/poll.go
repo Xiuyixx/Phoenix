@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Xiuyixx/Phoenix/internal/config"
-	"github.com/Xiuyixx/Phoenix/internal/ignite"
 	"github.com/Xiuyixx/Phoenix/internal/notify"
 	"github.com/Xiuyixx/Phoenix/internal/providers"
 	"github.com/Xiuyixx/Phoenix/internal/quota"
@@ -811,7 +810,7 @@ func (e *Engine) applyGroups(ctx context.Context, cfg config.Config, cred *Cred,
 		if w, ok := group.fiveHour(); ok {
 			target := e.state.Target(group.Key)
 			startKnown := source == quota.SourcePassive || target.ResetObservation != nil || w.Reset.Sub(now) < quota.FiveHours-2*time.Minute
-			ignite.Observe(target, w.Reset, now, source == quota.SourcePassive)
+			e.schedule(cfg).Observe(target, w.Reset, now, source == quota.SourcePassive)
 			e.mu.Lock()
 			if live := e.groups[group.Key]; live != nil {
 				live.rolling = target.RollingReset

@@ -38,17 +38,28 @@ type Provider struct {
 	Models  map[string]string `yaml:"models,omitempty" json:"models,omitempty"`
 }
 
+// Ignition modes: IgnitionModeReset ignites after each 5-hour window reset, inside
+// the daily start/end window; IgnitionModeTimetable ignites at fixed times of day,
+// every 5 hours from start_hour to end_hour, whether the window runs or not.
+const (
+	IgnitionModeReset     = "reset"
+	IgnitionModeTimetable = "timetable"
+)
+
 // Ignition holds the daily ignition window and failure protection settings.
 type Ignition struct {
-	Enabled                  bool `yaml:"enabled" json:"enabled"`
-	StartHour                int  `yaml:"start_hour" json:"start_hour"`
-	EndHour                  int  `yaml:"end_hour" json:"end_hour"`
-	EndGraceMinutes          int  `yaml:"end_grace_minutes" json:"end_grace_minutes"`
-	GraceSeconds             int  `yaml:"grace_seconds" json:"grace_seconds"`
-	FailureRetrySeconds      int  `yaml:"failure_retry_seconds" json:"failure_retry_seconds"`
-	MaxTransientFailures     int  `yaml:"max_transient_failures" json:"max_transient_failures"`
-	FailureBackoffMultiplier int  `yaml:"failure_backoff_multiplier" json:"failure_backoff_multiplier"`
-	PostSuccessHoldSeconds   int  `yaml:"post_success_hold_seconds" json:"post_success_hold_seconds"`
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Mode is IgnitionModeReset (the default, also for configs without the
+	// key) or IgnitionModeTimetable.
+	Mode                     string `yaml:"mode" json:"mode"`
+	StartHour                int    `yaml:"start_hour" json:"start_hour"`
+	EndHour                  int    `yaml:"end_hour" json:"end_hour"`
+	EndGraceMinutes          int    `yaml:"end_grace_minutes" json:"end_grace_minutes"`
+	GraceSeconds             int    `yaml:"grace_seconds" json:"grace_seconds"`
+	FailureRetrySeconds      int    `yaml:"failure_retry_seconds" json:"failure_retry_seconds"`
+	MaxTransientFailures     int    `yaml:"max_transient_failures" json:"max_transient_failures"`
+	FailureBackoffMultiplier int    `yaml:"failure_backoff_multiplier" json:"failure_backoff_multiplier"`
+	PostSuccessHoldSeconds   int    `yaml:"post_success_hold_seconds" json:"post_success_hold_seconds"`
 	// Model is the legacy Phoenix ignition.model: the single model override
 	// for Codex. It is read for compatibility and kept in sync with
 	// providers.codex.model, which is the source the page and the igniter
@@ -379,6 +390,7 @@ func Default() Config {
 		MCPListen:             "127.0.0.1:8318",
 		Ignition: Ignition{
 			Enabled:                  true,
+			Mode:                     IgnitionModeReset,
 			StartHour:                7,
 			EndHour:                  22,
 			EndGraceMinutes:          30,
@@ -614,6 +626,7 @@ func (c *Config) normalize() {
 	c.RequestTimeoutSeconds = clamp(c.RequestTimeoutSeconds, 5, 120)
 	c.PassiveSkipSeconds = clamp(c.PassiveSkipSeconds, 0, 0)
 	c.PassiveSkipMaxMinutes = clamp(c.PassiveSkipMaxMinutes, 0, 0)
+	c.Ignition.Mode = mode(c.Ignition.Mode, IgnitionModeReset, IgnitionModeTimetable)
 	c.Ignition.StartHour = clamp(c.Ignition.StartHour, 0, 23)
 	c.Ignition.EndHour = clamp(c.Ignition.EndHour, 0, 23)
 	c.Ignition.EndGraceMinutes = clamp(c.Ignition.EndGraceMinutes, 0, 0)
@@ -647,6 +660,9 @@ func (c *Config) normalize() {
 		}
 	}
 }
+
+// Timetable reports whether ignition runs on the fixed timetable.
+func (i Ignition) Timetable() bool { return i.Mode == IgnitionModeTimetable }
 
 // Location returns the time zone used for display and the ignition window:
 // timezone when set, then timezone_offset_hours, then the time zone of the

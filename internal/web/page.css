@@ -549,6 +549,8 @@ form label.inline-input { flex-direction: row; align-items: center; gap: 6px; fo
 }
 .segmented { display: inline-flex; gap: 2px; }
 .mode-switch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mode-switch-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 420px; }
+.ignition-mode .field-label { display: block; margin-bottom: 6px; }
 .seg-thumb {
   position: absolute; left: 0; top: 0; width: var(--thumb-w, 0); height: var(--thumb-h, 0); border-radius: 6px;
   background: var(--primary-color); box-shadow: var(--shadow);
