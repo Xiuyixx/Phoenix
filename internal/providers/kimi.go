@@ -164,8 +164,8 @@ func kimiWindow(data map[string]any, name string, period time.Duration, now time
 	}
 	reset := quota.ParseTime(field(data, "reset_at", "resetAt", "reset_time", "resetTime"))
 	if reset.IsZero() {
-		if after, ok := floatValue(field(data, "reset_in", "resetIn", "ttl")); ok && after > 0 {
-			reset = now.Add(time.Duration(after * float64(time.Second))).UTC()
+		if after, ok := floatValue(field(data, "reset_in", "resetIn", "ttl")); ok {
+			reset = resetAfter(now, after)
 		}
 	}
 	if label := scalarString(firstValue(data["name"], data["title"])); label != "" {
@@ -194,7 +194,7 @@ func kimiPeriod(duration float64, unit, name string) time.Duration {
 		case "WEEK":
 			step = quota.SevenDays
 		}
-		return time.Duration(duration * float64(step))
+		return windowPeriod(duration * float64(step) / float64(time.Second))
 	}
 	text := strings.ToLower(name)
 	switch {

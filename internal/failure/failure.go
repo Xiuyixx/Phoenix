@@ -13,6 +13,7 @@ import (
 
 	"github.com/Xiuyixx/Phoenix/internal/host"
 	"github.com/Xiuyixx/Phoenix/internal/quota"
+	"github.com/Xiuyixx/Phoenix/internal/redact"
 )
 
 // Reasons of a credential problem.
@@ -144,8 +145,11 @@ func Diagnose(err error) Diagnosis {
 			d.Status, _ = strconv.Atoi(match[1])
 		}
 	}
-	d.Code, d.AppealURL = info.code, info.appeal
-	d.Summary = summarize(info.message, summaryText)
+	// The code, summary and appeal link come from the provider's error:
+	// credentials in them are left out, and only an allowlisted appeal
+	// form is kept.
+	d.Code, d.AppealURL = redact.Text(info.code), allowedAppeal(info.appeal)
+	d.Summary = redact.Text(summarize(info.message, summaryText))
 	if d.Summary == "" {
 		d.Summary, d.SummaryFallback = fallbackSummary(d.StatusText(), d.Code), true
 	}
@@ -365,4 +369,23 @@ func summarize(message, text string) string {
 func isStatusOnly(text string) bool {
 	_, err := strconv.Atoi(strings.TrimSpace(text))
 	return err == nil
+}
+
+// appealURL allowlists the appeal forms of suspended accounts, such as
+// Google's https://forms.gle/... link, without query or fragment.
+var appealURL = regexp.MustCompile(`^https://(?:forms\.gle/[A-Za-z0-9]{1,64}|support\.google\.com/[A-Za-z0-9/_-]{1,128})$`)
+
+// AllowedAppealURL reports whether url is an allowlisted appeal form: an
+// https link to a forms.gle form or a Google support page. Appeal links
+// from a provider's error are shown and sent as jump links only when
+// allowed.
+func AllowedAppealURL(url string) bool { return appealURL.MatchString(url) }
+
+// allowedAppeal is url, redacted, when it is an allowlisted appeal form,
+// otherwise "".
+func allowedAppeal(url string) string {
+	if url = redact.Text(strings.TrimSpace(url)); AllowedAppealURL(url) {
+		return url
+	}
+	return ""
 }

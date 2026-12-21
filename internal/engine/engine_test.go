@@ -421,11 +421,11 @@ func TestIgnitionFallsBackWhenProviderRefusesNewestModel(t *testing.T) {
 		}
 	}
 	c.add(23 * time.Hour)
-	if model, _, err := e.execute(ctx, cfg, target); err != nil || model != "claude-3-5-haiku-20241022" || len(h.executed) != 3 {
+	if model, _, _, err := e.execute(ctx, cfg, target); err != nil || model != "claude-3-5-haiku-20241022" || len(h.executed) != 3 {
 		t.Fatalf("a refused model is skipped for a day: %s %v %+v", model, err, h.executed)
 	}
 	c.add(time.Hour)
-	if model, _, err := e.execute(ctx, cfg, target); err != nil || model != "claude-haiku-4-5-20251001" {
+	if model, _, _, err := e.execute(ctx, cfg, target); err != nil || model != "claude-haiku-4-5-20251001" {
 		t.Fatalf("a refused model is tried again after a day: %s %v", model, err)
 	}
 }

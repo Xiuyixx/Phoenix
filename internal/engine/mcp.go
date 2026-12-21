@@ -149,15 +149,19 @@ func credentialInvalid(a AccountStatus) bool {
 	return a.CredentialProblem == failure.ReasonAuth || safeQueryError(a) == "credential authentication failed"
 }
 
+// safeQueryError sorts the account's query error without its text. The HTTP
+// status and error code failure.Diagnose reads from it ("HTTP 401",
+// "status 429", a JSON status or code such as invalid_grant) decide; other
+// digits, such as a port, a request ID or a number of seconds, do not.
 func safeQueryError(a AccountStatus) string {
 	if a.Error == "" {
 		return ""
 	}
-	text := strings.ToLower(a.Error)
-	if strings.Contains(text, "401") || strings.Contains(text, "unauthorized") || strings.Contains(text, "invalid_grant") {
+	d := failure.Diagnose(errors.New(a.Error))
+	switch {
+	case d.Reason == failure.ReasonAuth || d.Status == 401:
 		return "credential authentication failed"
-	}
-	if strings.Contains(text, "429") {
+	case d.Reason == failure.ReasonRateLimited:
 		return "quota query rate limited"
 	}
 	return "quota query failed"

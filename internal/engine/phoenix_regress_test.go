@@ -131,7 +131,7 @@ func TestIgnitionFallsBackAfterOneRefusal(t *testing.T) {
 		if chosen.cred == nil {
 			t.Fatal("missing Codex target")
 		}
-		model, _, err := e.execute(context.Background(), e.config(), chosen)
+		model, _, _, err := e.execute(context.Background(), e.config(), chosen)
 		var tried []string
 		for _, req := range h.executed {
 			tried = append(tried, req.Model)

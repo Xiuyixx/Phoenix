@@ -93,7 +93,7 @@ func ParseCodexUsage(payload map[string]any, now time.Time) ([]quota.RawGroup, e
 			continue
 		}
 		seconds, _ := floatValue(field(window, "limit_window_seconds", "limitWindowSeconds"))
-		periods[i] = time.Duration(seconds) * time.Second
+		periods[i] = windowPeriod(seconds)
 		switch {
 		case int(seconds) == 18000 && fiveIndex < 0:
 			fiveIndex = i
@@ -152,7 +152,7 @@ func codexWindow(window map[string]any, id, label string, period time.Duration, 
 	reset := quota.ParseTime(field(window, "reset_at", "resetAt"))
 	if reset.IsZero() {
 		if after, ok := floatValue(field(window, "reset_after_seconds", "resetAfterSeconds")); ok {
-			reset = now.Add(time.Duration(after * float64(time.Second))).UTC()
+			reset = resetAfter(now, after)
 		}
 	}
 	return quota.Window{ID: id, Label: label, Remaining: clampPercent(100 - used), Reset: reset, Period: period}, true
@@ -172,14 +172,14 @@ func parseCodexHeaders(header http.Header, now time.Time) (quota.RawGroup, bool)
 		reset := quota.ParseTime(headerValue(header, prefix+"Reset-At"))
 		if reset.IsZero() {
 			if after, ok := floatValue(headerValue(header, prefix+"Reset-After-Seconds")); ok {
-				reset = now.Add(time.Duration(after * float64(time.Second))).UTC()
+				reset = resetAfter(now, after)
 			}
 		}
 		minutes, _ := floatValue(headerValue(header, prefix+"Window-Minutes"))
 		found = append(found, parsed{minutes: minutes, window: quota.Window{
 			Remaining: clampPercent(100 - used),
 			Reset:     reset,
-			Period:    time.Duration(minutes) * time.Minute,
+			Period:    windowPeriod(minutes * 60),
 		}})
 	}
 	if len(found) == 0 {
