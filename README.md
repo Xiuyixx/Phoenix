@@ -6,7 +6,7 @@
 
 Phoenix 是一个面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的原生插件，围绕 Codex、Claude 与 Antigravity 订阅凭证提供额度状态、账号错误通知、自动点火、自动重置以及管理页面操作入口。Kimi 与 Grok 在服务列表中标记为不支持，不参与轮询与点火。
 
-当前版本：`0.1.14`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
+当前版本：`0.1.20`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
 
 ## 目录
 
@@ -48,12 +48,12 @@ uname -m
 - `x86_64` → `amd64`。
 - `aarch64` 或 `arm64` → `arm64`。
 
-打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.14`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
+打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.20`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
 
 Linux amd64 示例：
 
 ```bash
-VERSION=0.1.14
+VERSION=0.1.20
 mkdir -p /tmp/phoenix-$VERSION
 cd /tmp/phoenix-$VERSION
 curl -fL -o phoenix.zip "https://github.com/Xiuyixx/Phoenix/releases/download/v$VERSION/phoenix_${VERSION}_linux_amd64.zip"
@@ -71,7 +71,7 @@ unzip -o phoenix.zip
 Windows 使用 PowerShell 校验：
 
 ```powershell
-$version = "0.1.14"
+$version = "0.1.20"
 $file = "phoenix_${version}_windows_amd64.zip"
 (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
 Get-Content "${file}.sha256"
@@ -228,7 +228,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | 配置 | 作用 |
 | --- | --- |
 | `enabled` | Phoenix 总开关。关闭后插件保留注册能力，但不执行主动功能。 |
-| `bark_url` / `bark_group` / `bark_icon` | Bark 推送地址（到 device key 为止）、通知分组（默认 `CPA`）、通知图标（默认空；标题自带 🟢/🟡/🔴 三色状态标记）。 |
+| `bark_url` / `bark_group` / `bark_icon` | Bark 推送地址（到 device key 为止）、通知分组（默认 `CPA`）、通知图标（默认空）。`bark_icon_ok` / `bark_icon_warning` / `bark_icon_critical` 按标题的 🟢/🟡/🔴 三色状态标记分别选图标，留空时用 `bark_icon`。 |
 | `webhook` | 自定义 webhook：`url`、`method`、`headers`、`body`、`success_json`；`url` 为空时不启用。 |
 | `notice_threshold` / `low_threshold` / `critical_threshold` | 提醒阈值（剩余百分比），默认 `20` / `10` / `5`，须从高到低。旧配置的 `alerts.thresholds` 数组仅在三个新阈值均未写时映射。 |
 | `telegram` | Telegram 推送：`bot_token`、`chat_ids`（多个用分号分隔）、`enabled`；`bot_token` 为空时不启用。 |

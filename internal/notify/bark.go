@@ -68,11 +68,29 @@ var ErrNotConfigured = errors.New("未配置推送渠道（telegram.bot_token、
 
 // Bark sends messages to a Bark server.
 type Bark struct {
-	URL       string
-	Group     string
-	Icon      string
-	UserAgent string
-	Client    *http.Client
+	URL   string
+	Group string
+	Icon  string
+	// IconOK/Warning/Critical override Icon for titles carrying the
+	// 🟢/🟡/🔴 state marker; empty falls back to Icon.
+	IconOK       string
+	IconWarning  string
+	IconCritical string
+	UserAgent    string
+	Client       *http.Client
+}
+
+// iconFor picks the icon for a title's state marker.
+func (b *Bark) iconFor(title string) string {
+	switch {
+	case strings.HasPrefix(title, "🟢") && b.IconOK != "":
+		return b.IconOK
+	case strings.HasPrefix(title, "🟡") && b.IconWarning != "":
+		return b.IconWarning
+	case strings.HasPrefix(title, "🔴") && b.IconCritical != "":
+		return b.IconCritical
+	}
+	return b.Icon
 }
 
 // escape matches Python's urllib.parse.quote(value, safe=""): every byte
@@ -96,8 +114,8 @@ func (b *Bark) Send(ctx context.Context, msg Message) error {
 		level = LevelActive
 	}
 	params.Set("level", level)
-	if b.Icon != "" {
-		params.Set("icon", b.Icon)
+	if icon := b.iconFor(msg.Title); icon != "" {
+		params.Set("icon", icon)
 	}
 	if msg.JumpURL != "" {
 		params.Set("url", msg.JumpURL)

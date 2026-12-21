@@ -263,10 +263,15 @@ type Telegram struct {
 
 // Config is the effective plugin configuration.
 type Config struct {
-	ConfigToken       string   `yaml:"config_token" json:"config_token"`
-	BarkURL           string   `yaml:"bark_url" json:"bark_url"`
-	BarkGroup         string   `yaml:"bark_group" json:"bark_group"`
-	BarkIcon          string   `yaml:"bark_icon" json:"bark_icon"`
+	ConfigToken string `yaml:"config_token" json:"config_token"`
+	BarkURL     string `yaml:"bark_url" json:"bark_url"`
+	BarkGroup   string `yaml:"bark_group" json:"bark_group"`
+	BarkIcon    string `yaml:"bark_icon" json:"bark_icon"`
+	// BarkIconOK/Warning/Critical override BarkIcon per notification state
+	// (the 🟢/🟡/🔴 title marker); empty falls back to BarkIcon.
+	BarkIconOK        string   `yaml:"bark_icon_ok" json:"bark_icon_ok"`
+	BarkIconWarning   string   `yaml:"bark_icon_warning" json:"bark_icon_warning"`
+	BarkIconCritical  string   `yaml:"bark_icon_critical" json:"bark_icon_critical"`
 	Webhook           Webhook  `yaml:"webhook" json:"webhook"`
 	Telegram          Telegram `yaml:"telegram" json:"telegram"`
 	NoticeThreshold   float64  `yaml:"notice_threshold" json:"notice_threshold"`
@@ -574,6 +579,9 @@ func (c *Config) normalize() {
 	if c.BarkIcon == oldBarkIcon {
 		c.BarkIcon = DefaultBarkIcon
 	}
+	c.BarkIconOK = strings.TrimSpace(c.BarkIconOK)
+	c.BarkIconWarning = strings.TrimSpace(c.BarkIconWarning)
+	c.BarkIconCritical = strings.TrimSpace(c.BarkIconCritical)
 	c.Webhook.URL = strings.TrimSpace(c.Webhook.URL)
 	c.Webhook.Method = strings.ToUpper(strings.TrimSpace(c.Webhook.Method))
 	if c.Webhook.Method == "" {

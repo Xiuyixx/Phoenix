@@ -426,7 +426,7 @@ reset credit 重置只针对 Codex（`internal/engine/reset.go`）。被动 usag
 - 第一次看到某个窗口只记录基线，不推送。
 - 推送失败（所有渠道都失败）时不更新已通知等级，下一次检查会重试。
 
-Bark 请求为 `GET {bark_url}/{标题}/{正文}?group&level&icon&url`，标题和正文除 RFC 3986 非保留字符外全部百分号编码，返回 JSON 中 `code` 不为 200 视为失败。`icon` 默认不设置，Phoenix 不带 logo；通知标题自带 🟢（正常）/🟡（警告）/🔴（耗尽或异常）三色标记，`bark_icon` 是单一图标地址，需要图标时由用户填写。配置中的 `bark_icon` 仍为旧默认值（CPA Management Center 图标）时，载入时替换为该默认值（空）。
+Bark 请求为 `GET {bark_url}/{标题}/{正文}?group&level&icon&url`，标题和正文除 RFC 3986 非保留字符外全部百分号编码，返回 JSON 中 `code` 不为 200 视为失败。`icon` 默认不设置，Phoenix 不带 logo；通知标题自带 🟢（正常）/🟡（警告）/🔴（耗尽或异常）三色标记，`bark_icon_ok` / `bark_icon_warning` / `bark_icon_critical` 按标记分别选图标，留空时回退到 `bark_icon`，需要图标时由用户填写地址。配置中的 `bark_icon` 仍为旧默认值（CPA Management Center 图标）时，载入时替换为该默认值（空）。
 
 ### 渠道
 

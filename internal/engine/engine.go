@@ -494,11 +494,14 @@ func (e *Engine) applyRuntimeConfig(cfg config.Config) {
 	}
 	if cfg.BarkURL != "" {
 		fanout.Channels = append(fanout.Channels, notify.Channel{Name: "Bark", Sender: &notify.Bark{
-			URL:       cfg.BarkURL,
-			Group:     cfg.BarkGroup,
-			Icon:      cfg.BarkIcon,
-			UserAgent: userAgent,
-			Client:    client,
+			URL:          cfg.BarkURL,
+			Group:        cfg.BarkGroup,
+			Icon:         cfg.BarkIcon,
+			IconOK:       cfg.BarkIconOK,
+			IconWarning:  cfg.BarkIconWarning,
+			IconCritical: cfg.BarkIconCritical,
+			UserAgent:    userAgent,
+			Client:       client,
 		}})
 	}
 	invalid := map[string]string{}
@@ -780,6 +783,7 @@ func (e *Engine) readRelease(ctx context.Context, cfg config.Config) error {
 // notification channels and HTTP clients are unchanged.
 func sameRuntimeConfig(a, b config.Config) bool {
 	return a.BarkURL == b.BarkURL && a.BarkGroup == b.BarkGroup && a.BarkIcon == b.BarkIcon &&
+		a.BarkIconOK == b.BarkIconOK && a.BarkIconWarning == b.BarkIconWarning && a.BarkIconCritical == b.BarkIconCritical &&
 		reflect.DeepEqual(a.Telegram, b.Telegram) &&
 		reflect.DeepEqual(a.Webhook, b.Webhook) &&
 		a.RequestTimeoutSeconds == b.RequestTimeoutSeconds && a.NoticeThreshold == b.NoticeThreshold &&

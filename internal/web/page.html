@@ -137,6 +137,13 @@
           <label><span data-i18n="bark_url">Bark 推送地址</span><input name="bark_url" type="text" autocomplete="off" placeholder="https://api.day.app/device_key"></label>
           <label><span data-i18n="bark_group">Bark 分组</span><input name="bark_group" type="text"></label>
         </div>
+        <div class="bark-row">
+          <label><span data-i18n="bark_icon">Bark 图标</span><input name="bark_icon" type="text" autocomplete="off" placeholder="https://…/icon.png"></label>
+          <label><span data-i18n="bark_icon_ok">正常图标 🟢</span><input name="bark_icon_ok" type="text" autocomplete="off"></label>
+          <label><span data-i18n="bark_icon_warning">警告图标 🟡</span><input name="bark_icon_warning" type="text" autocomplete="off"></label>
+          <label><span data-i18n="bark_icon_critical">耗尽图标 🔴</span><input name="bark_icon_critical" type="text" autocomplete="off"></label>
+        </div>
+        <p class="hint" data-i18n="bark_icon_hint">图标留空时不带图标；三色图标按通知标题的状态标记选用，留空时用 Bark 图标。</p>
         <h2 class="card-title"><span data-i18n="telegram_title">Telegram 推送</span></h2>
         <div class="checks">
           <label class="inline"><input name="telegram.enabled" type="checkbox"><span data-i18n="telegram_enabled">启用 Telegram 推送</span></label>

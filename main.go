@@ -71,7 +71,7 @@ import (
 )
 
 // pluginVersion is set at build time with -ldflags "-X main.pluginVersion=...".
-var pluginVersion = "0.1.19"
+var pluginVersion = "0.1.20"
 
 var (
 	instanceMu sync.Mutex
