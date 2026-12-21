@@ -234,7 +234,8 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | `telegram` | Telegram 推送：`bot_token`、`chat_ids`（多个用分号分隔）、`enabled`；`bot_token` 为空时不启用。 |
 | `reset` | reset credit 重置：`enabled`（默认开启）、`credentials`（凭证序号列表或逗号分隔文本，留空为全部 Codex 凭证）、`weekly_only`（默认仅每周窗口）、`minimum_reset_seconds`（默认 `86400`）。 |
 | `recovery_notify` | 额度恢复通知模式，分 5 小时 / 7 天窗口：`off` / `all` / `after_exhausted`；默认 5 小时 `after_exhausted`、7 天 `all`。 |
-| `reset_reminder` | 重置前提醒模式，分 5 小时 / 7 天窗口：`off` / `all` / `has_remaining`；默认 5 小时 `off`、7 天 `has_remaining`。 |
+| `reset_reminder` | 重置前提醒模式，分 5 小时 / 7 天窗口：`off` / `all` / `has_remaining`；默认 5 小时 `off`、7 天 `has_remaining`。`has_remaining` 只在提醒时剩余高于 `critical_threshold` 才提醒。 |
+| `reset_reminder_hours` | 重置前提醒提前多少小时，分 5 小时 / 7 天窗口，每类最多 3 个、每个提前时间每个周期提醒一次；默认 5 小时 `[1]`、7 天 `[24]`。5 小时窗口取 0.5～4.5，7 天窗口取 1～167，可为小数；超出范围的值按最近的边界处理，重复的值合并，多于 3 个时取最大的 3 个，空数组恢复默认值。一次读数越过多个提前时间时只发一条；第一次看到窗口时不发提醒。设置页“提醒规则”的“提前（小时）”一行按窗口填写，多个值用逗号分隔，如 `24, 10`；不想提醒请把模式选为“关闭”。 |
 | `poll_interval_seconds` | 主动额度查询间隔（秒），默认 `300`，最小 `60`。 |
 | `request_timeout_seconds` | 上游请求超时（秒），默认 `20`。 |
 | `passive_skip_seconds` / `passive_skip_max_minutes` | 整点前有被动数据时跳过主动查询的秒数（默认 `60`）与同一账号最多连续跳过分钟数（默认 `30`）。 |
