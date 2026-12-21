@@ -212,6 +212,15 @@
         </div>
         <div id="ignition-params" class="ignition-params">
           <p class="off-note" id="ignition-off" data-i18n="ignition_off" hidden>自动点火已关闭，这些设置暂不生效。</p>
+          <div class="ignition-mode">
+            <span class="field-label" data-i18n="ignition_mode">点火方式</span>
+            <div class="mode-switch mode-switch-2" role="radiogroup" aria-label="点火方式" data-i18n-aria-label="ignition_mode">
+              <label class="mode-option" title="在每日时段内按 5 小时窗口的重置时间点火" data-i18n-title="ignition_mode_reset_title"><input type="radio" name="ignition.mode" value="reset"><span data-i18n="ignition_mode_reset">按重置时间</span></label>
+              <label class="mode-option" title="每天在固定时刻各点一次，不管窗口是否在计时；错过不补点" data-i18n-title="ignition_mode_timetable_title"><input type="radio" name="ignition.mode" value="timetable"><span data-i18n="ignition_mode_timetable">固定时刻表</span></label>
+            </div>
+          </div>
+          <p class="hint" data-i18n="ignition_mode_hint">按重置时间：在每日开始—结束（加宽限）时段内，窗口重置后点火。固定时刻表：由开始时刻起每 5 小时一个时刻、不超过结束时刻（结束不晚于开始时指第二天），到点不管窗口是否在计时都点一次，错过 10 分钟不补点；时刻表模式不使用结束后宽限。</p>
+          <p class="hint" id="ignition-slots" aria-live="polite"></p>
           <div class="grid-3">
             <label><span data-i18n="start_hour">每日开始（时）</span><input name="ignition.start_hour" type="number" min="0" max="23"></label>
             <label><span data-i18n="end_hour">每日结束（时）</span><input name="ignition.end_hour" type="number" min="0" max="23"></label>

@@ -48,7 +48,18 @@ type target struct {
 	cred   *Cred
 	reset  time.Time
 	source string
+	// slotGuard is set for an automatic timetable ignition: its requests
+	// go out only within the slot's tolerance (ignite.Schedule.InSlot).
+	// Manual ignition and the ignition after an automatic reset carry no
+	// guard and run at any time.
+	slotGuard bool
 }
+
+// errSlotClosed means an automatic timetable ignition reached the point
+// of sending after its slot's tolerance had ended, as when the model list
+// or a refused candidate took the rest of the slot. Nothing more is sent
+// for that slot; it is not a failure.
+var errSlotClosed = errors.New("已过这个点火时刻的 10 分钟容差，等下一个点火时刻")
 
 // groupIgnitable reports whether ignition is enabled for the group.
 func groupIgnitable(cfg config.Config, provider, sourceLabel string) bool {
@@ -94,6 +105,17 @@ func (e *Engine) collectTargets(cfg config.Config) []target {
 	return out
 }
 
+// liveTarget returns the current target of key, as collectTargets sees it
+// now.
+func (e *Engine) liveTarget(cfg config.Config, key string) (target, bool) {
+	for _, t := range e.collectTargets(cfg) {
+		if t.group.Key == key {
+			return t, true
+		}
+	}
+	return target{}, false
+}
+
 func sortTargets(targets []target) {
 	for i := 1; i < len(targets); i++ {
 		for j := i; j > 0 && targets[j].group.Label < targets[j-1].group.Label; j-- {
@@ -113,7 +135,12 @@ func (e *Engine) nextDue(cfg config.Config) time.Time {
 		if e.credentialBlocked(t.cred.AuthIndex) {
 			continue
 		}
-		due := schedule.DueAt(e.state.Target(t.group.Key), t.reset, now)
+		due, changed := schedule.Plan(e.state.Target(t.group.Key), t.reset, now)
+		if changed {
+			// nextDue runs after the round's saveState, in nextWake.
+			e.dirty = true
+			e.saveState()
+		}
 		if w, blocked := exhaustedWindow(t.group, now); blocked {
 			// Wake at the reset; the next poll shows whether the quota is back.
 			if w.Reset.IsZero() {
@@ -153,14 +180,18 @@ func (e *Engine) refreshTargets(cfg config.Config) {
 			ConsecutiveFailures: ts.ConsecutiveFailures,
 			CircuitReason:       ts.CircuitReason,
 		}
-		if until := epochTime(ts.CircuitOpenUntilEpoch); until.After(now) {
+		if until := schedule.CircuitEnd(ts); until.After(now) {
 			view.CircuitUntil = until
 		}
 		if w, blocked := exhaustedWindow(t.group, now); blocked {
 			view.BlockedWindow = quota.ShortLabel(w.Label)
 			view.BlockedUntil = w.Reset
 		} else if cfg.Ignition.Enabled && !e.credentialBlocked(t.cred.AuthIndex) {
-			view.NextDue = schedule.DueAt(ts, t.reset, now)
+			due, changed := schedule.Plan(ts, t.reset, now)
+			if changed {
+				e.dirty = true
+			}
+			view.NextDue = due
 		}
 		views = append(views, view)
 	}
@@ -184,6 +215,15 @@ func (e *Engine) performDue(ctx context.Context, cfg config.Config) bool {
 		if ctx.Err() != nil {
 			break
 		}
+		if schedule.Timetable() {
+			// Confirming an earlier target may have applied a newer
+			// reading of this one; judge it by that reading.
+			live, ok := e.liveTarget(cfg, t.group.Key)
+			if !ok {
+				continue
+			}
+			t = live
+		}
 		now := e.now()
 		// A used-up window, such as the 7-day quota, rejects every request
 		// until it resets; scheduled ignition skips the target until then.
@@ -195,12 +235,29 @@ func (e *Engine) performDue(ctx context.Context, cfg config.Config) bool {
 		if e.credentialBlocked(t.cred.AuthIndex) {
 			continue
 		}
-		due := schedule.DueAt(e.state.Target(t.group.Key), t.reset, now)
-		if due.After(now.Add(250 * time.Millisecond)) {
+		due, changed := schedule.Plan(e.state.Target(t.group.Key), t.reset, now)
+		if changed {
+			e.dirty = true
+		}
+		if schedule.Timetable() {
+			// No early start: the request goes out at the slot plus
+			// grace_seconds at the earliest, and a slot whose tolerance
+			// has ended is not made up for (DueAt gives the next slot).
+			if due.IsZero() || due.After(now) {
+				continue
+			}
+			t.slotGuard = true
+		} else if due.After(now.Add(250 * time.Millisecond)) {
 			continue
 		}
 		e.igniteTarget(ctx, cfg, t, false)
 		attempted = true
+		if schedule.Timetable() {
+			// A success ends its slot in state.json at once, so a crash
+			// while a later target confirms does not repeat this slot
+			// after a restart.
+			e.saveState()
+		}
 	}
 	return attempted
 }
@@ -238,6 +295,10 @@ func (e *Engine) igniteTarget(ctx context.Context, cfg config.Config, t target, 
 		err = e.confirm(ctx, cfg, t, start, resp, manual)
 	}
 	now := e.now()
+	if err != nil && !manual && errors.Is(err, errSlotClosed) {
+		e.logf("info", "%s %v", t.group.Label, err)
+		return err
+	}
 	if err != nil {
 		d := failure.Diagnose(err)
 		if manual {
@@ -297,7 +358,7 @@ func (e *Engine) igniteTarget(ctx context.Context, cfg config.Config, t target, 
 				}
 			}
 		} else {
-			retry := retryText(outcome.RetryIn)
+			retry := retryText(outcome.RetryIn) + "后重试"
 			if outcome.Cooldown {
 				retry = "CPA 冷却结束，" + retry
 			}
@@ -305,9 +366,19 @@ func (e *Engine) igniteTarget(ctx context.Context, cfg config.Config, t target, 
 			if outcome.Cooldown {
 				params["cooldown"] = "1"
 			}
+			if schedule.Timetable() {
+				// A retry that runs at the next slot, cut to it or past
+				// this slot's sendBy, is named by that time (retry_at)
+				// instead of by a delay that ends inside this slot.
+				if next := schedule.DueAt(ts, t.reset, now); !next.IsZero() &&
+					(outcome.NextSlot || next.After(now.Add(outcome.RetryIn+time.Second))) {
+					retry = "下一个点火时刻 " + next.In(cfg.Location()).Format("01/02 15:04") + " 重试"
+					params["retry_at"] = eventTime(next)
+				}
+			}
 			e.addEventDetail("warn", "ignite_failed", t.group.Key, t.group.Label,
-				fmt.Sprintf("%s后重试：%v", retry, err),
-				fmt.Sprintf("%s 点火失败，%s后重试：%v", t.group.Label, retry, err), params)
+				fmt.Sprintf("%s：%v", retry, err),
+				fmt.Sprintf("%s 点火失败，%s：%v", t.group.Label, retry, err), params)
 		}
 		return err
 	}
@@ -380,6 +451,9 @@ func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (stri
 	var lastErr, refusedErr error
 	refused := ""
 	for i, model := range candidates {
+		if t.slotGuard && !e.schedule(cfg).InSlot(e.now()) {
+			return "", empty, errSlotClosed
+		}
 		if ctx.Err() != nil || e.stopping() {
 			return model, empty, context.Canceled
 		}

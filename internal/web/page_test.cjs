@@ -1514,3 +1514,12 @@ test("config and rename writes use the v8 management endpoints", () => {
   assert.doesNotMatch(source, /\/v0\/management\/(plugins|auth-files)/);
   assert.match(source, /var API = "\/v0\/management\/phoenix";/);
 });
+
+test("timetable ignition slots run every 5 hours from start to end", () => {
+  const ctx = context(["ignitionSlots"]);
+  assert.deepEqual([...ctx.ignitionSlots({ start_hour: 7, end_hour: 22 })], [7, 12, 17, 22]);
+  assert.deepEqual([...ctx.ignitionSlots({ start_hour: 7, end_hour: 21 })], [7, 12, 17]);
+  // An end not after the start is on the next day.
+  assert.deepEqual([...ctx.ignitionSlots({ start_hour: 22, end_hour: 7 })], [22, 3]);
+  assert.deepEqual([...ctx.ignitionSlots({ start_hour: 7, end_hour: 7 })], [7, 12, 17, 22, 3]);
+});

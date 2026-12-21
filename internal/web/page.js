@@ -151,6 +151,11 @@
       passive_skip: "被动数据跳过窗口（秒）", passive_skip_max: "最多连续跳过（分钟）",
       passive_skip_hint: "整点前这段时间内已有被动数据的账号跳过本轮主动查询；设为 0 则每轮都主动查询。",
       ignition_enabled: "启用自动点火",
+      ignition_mode: "点火方式", ignition_mode_reset: "按重置时间", ignition_mode_timetable: "固定时刻表",
+      ignition_mode_reset_title: "在每日时段内按 5 小时窗口的重置时间点火",
+      ignition_mode_timetable_title: "每天在固定时刻各点一次，不管窗口是否在计时；错过不补点",
+      ignition_mode_hint: "按重置时间：在每日开始—结束（加宽限）时段内，窗口重置后点火。固定时刻表：由开始时刻起每 5 小时一个时刻、不超过结束时刻（结束不晚于开始时指第二天），到点不管窗口是否在计时都点一次，错过 10 分钟不补点；时刻表模式不使用结束后宽限。",
+      ignition_slots: "时刻表模式的点火时刻：{0}（{1}）",
       start_hour: "每日开始（时）", end_hour: "每日结束（时）", end_grace: "结束后宽限（分钟）",
       grace: "重置后延迟（秒）", failure_retry: "失败重试间隔（秒）", max_transient: "临时错误上限（次）",
       services: "服务", col_service: "服务", col_ignition_model: "点火模型",
@@ -193,6 +198,7 @@
       blocked_until: "{0} 重置后恢复点火", blocked_wait: "额度恢复后恢复点火",
       paused_until: "暂停至 {0}", failures: "失败 {0} 次", last_failed: "上次点火失败", rolling: "窗口未开始", normal: "正常",
       ignition_note: "每天 {0}:00 开始，之后在每次重置后 {1} 秒点火，最晚到 {2}。",
+      ignition_note_timetable: "每天 {0} 各点火一次（时刻后 {1} 秒；窗口在时刻后 9 分钟内重置时在重置后延迟），不管窗口是否在计时，错过 10 分钟不补点。",
       no_targets: "没有启用点火的额度组。",
       ignite_now: "立即点火",
       ignite_confirm: "立即向 {0} 发送一次点火请求？这会开始一个新的 5 小时窗口。",
@@ -212,7 +218,7 @@
       ev_ignite: "点火成功", ev_ignite_manual: "手动点火", ev_ignite_failed: "点火失败", ev_ignite_paused: "点火暂停", ev_model_refused: "模型被拒",
       ev_cooldown_stale: "冷却未解除", ev_plan_change: "套餐变化", ev_notify: "已推送", ev_notify_failed: "推送失败", ev_codex_reset: "重置信号", ev_error: "错误",
       ev_ignited: "{0} · 下次重置 {1}",
-      ev_retry: "{0}后重试：{1}", ev_retry_cooldown: "CPA 冷却结束，{0}后重试：{1}",
+      ev_retry: "{0}后重试：{1}", ev_retry_cooldown: "CPA 冷却结束，{0}后重试：{1}", ev_retry_slot: "下一个点火时刻 {0} 重试：{1}",
       ev_seconds: "{0} 秒", ev_minutes: "{0} 分钟",
       ev_paused: "暂停到 {0}：{1}",
       ev_paused_auth: "暂停，等待更新凭证：{0}", ev_paused_suspended: "暂停，账号已停用：{0}",
@@ -336,6 +342,11 @@
       passive_skip: "Passive data window (s)", passive_skip_max: "Longest skip (min)",
       passive_skip_hint: "Accounts with passive data within this time before a slot skip that active query; 0 queries every time.",
       ignition_enabled: "Enable ignition",
+      ignition_mode: "Ignition mode", ignition_mode_reset: "At window reset", ignition_mode_timetable: "Fixed timetable",
+      ignition_mode_reset_title: "Ignite after each 5-hour window resets, inside the daily window",
+      ignition_mode_timetable_title: "Ignite once at fixed times of day, whether the window is running or not; missed times are not made up",
+      ignition_mode_hint: "At window reset: ignite after the window resets, inside the daily start-end window plus its grace. Fixed timetable: one time every 5 hours from the start hour, not after the end hour (an end not after the start is on the next day); each time ignites whether the window is running or not, and a time missed by 10 minutes is not made up. The grace after the end does not apply in timetable mode.",
+      ignition_slots: "Timetable ignition times: {0} ({1})",
       start_hour: "Daily start (hour)", end_hour: "Daily end (hour)", end_grace: "Grace after end (min)",
       grace: "Delay after reset (s)", failure_retry: "Retry after failure (s)", max_transient: "Transient error limit",
       services: "Services", col_service: "Service", col_ignition_model: "Ignition model",
@@ -378,6 +389,7 @@
       blocked_until: "Ignition resumes after the reset at {0}", blocked_wait: "Ignition resumes when the quota recovers",
       paused_until: "Paused until {0}", failures: "{0} failures", last_failed: "Last ignition failed", rolling: "Window not started", normal: "Normal",
       ignition_note: "Starts at {0}:00 every day, then ignites {1} seconds after each reset, until {2}.",
+      ignition_note_timetable: "Ignites once a day at {0} ({1} seconds after each time; after the reset when the window resets within 9 minutes of it), whether the window is running or not. A time missed by 10 minutes is not made up.",
       no_targets: "No quota group has ignition enabled.",
       ignite_now: "Ignite now",
       ignite_confirm: "Send an ignition request to {0} now? This starts a new 5-hour window.",
@@ -397,7 +409,7 @@
       ev_ignite: "Ignited", ev_ignite_manual: "Manual ignition", ev_ignite_failed: "Ignition failed", ev_ignite_paused: "Ignition paused", ev_model_refused: "Model refused",
       ev_cooldown_stale: "Cooldown not cleared", ev_plan_change: "Plan changed", ev_notify: "Notified", ev_notify_failed: "Notification failed", ev_codex_reset: "Reset signal", ev_error: "Error",
       ev_ignited: "{0} · next reset {1}",
-      ev_retry: "Retrying in {0}: {1}", ev_retry_cooldown: "Retrying when the CPA cooldown ends, in {0}: {1}",
+      ev_retry: "Retrying in {0}: {1}", ev_retry_cooldown: "Retrying when the CPA cooldown ends, in {0}: {1}", ev_retry_slot: "Retrying at the next ignition time, {0}: {1}",
       ev_seconds: "{0} s", ev_minutes: "{0} min",
       ev_paused: "Paused until {0}: {1}",
       ev_paused_auth: "Paused until the credential is updated: {0}", ev_paused_suspended: "Paused, account suspended: {0}",
@@ -1339,6 +1351,44 @@
     });
   }
 
+  // The timetable slots of ignition: every 5 hours from start_hour, the
+  // last one not after end_hour, which is on the next day when it is not
+  // after start_hour. A slot at the next start_hour belongs to the next
+  // day. The hours are clock hours in the plugin time zone: on a day
+  // daylight saving time skips one of them, the engine has no slot at
+  // that hour (ignite.Schedule.daySlots), and the list still shows it.
+  function ignitionSlots(ignition) {
+    var start = ignition.start_hour || 0, end = ignition.end_hour || 0, out = [];
+    if (end <= start) end += 24;
+    for (var hour = start; hour <= end && hour < start + 24; hour += 5) out.push(hour % 24);
+    return out;
+  }
+
+  function ignitionSlotsText(ignition) {
+    var times = ignitionSlots(ignition).map(function (hour) { return pad(hour) + ":00"; }).join(" · ");
+    var zone = status && status.timezone && status.timezone !== "Local" ? status.timezone : translate("tz_cpa");
+    return translate("ignition_slots", times, zone);
+  }
+
+  // An hour of the ignition hours as the form has it: an integer of the
+  // field, kept in 0-23 like config.Parse does, else fallback, the hour
+  // in effect.
+  function slotHour(input, fallback) {
+    var value = input && String(input.value).trim() !== "" ? Number(input.value) : NaN;
+    if (!Number.isInteger(value)) value = Math.floor(Number(fallback)) || 0;
+    return Math.min(23, Math.max(0, value));
+  }
+
+  // The timetable times under the mode switch, following the start and
+  // end fields as they are typed.
+  function renderIgnitionSlots() {
+    var form = $("settings").elements, ignition = (status && status.config && status.config.ignition) || {};
+    $("ignition-slots").textContent = ignitionSlotsText({
+      start_hour: slotHour(form["ignition.start_hour"], ignition.start_hour),
+      end_hour: slotHour(form["ignition.end_hour"], ignition.end_hour)
+    });
+  }
+
   function targetStatus(t) {
     var tr = translate;
     // A null entry must never crash the load: skip it upstream, but stay
@@ -1365,8 +1415,13 @@
     clear(body);
     $("ignition-card").hidden = false;
     var ignition = (status.config && status.config.ignition) || {};
-    var endMinutes = (ignition.end_hour || 0) * 60 + (ignition.end_grace_minutes || 0);
-    $("ignition-note").textContent = translate("ignition_note", pad(ignition.start_hour), ignition.grace_seconds, pad(Math.floor(endMinutes / 60) % 24) + ":" + pad(endMinutes % 60));
+    if (ignition.mode === "timetable") {
+      var times = ignitionSlots(ignition).map(function (hour) { return pad(hour) + ":00"; }).join(lang === "zh" ? "、" : ", ");
+      $("ignition-note").textContent = translate("ignition_note_timetable", times, ignition.grace_seconds);
+    } else {
+      var endMinutes = (ignition.end_hour || 0) * 60 + (ignition.end_grace_minutes || 0);
+      $("ignition-note").textContent = translate("ignition_note", pad(ignition.start_hour), ignition.grace_seconds, pad(Math.floor(endMinutes / 60) % 24) + ":" + pad(endMinutes % 60));
+    }
     if (!status.targets.length) {
       body.appendChild(el("tr", {}, [el("td", { colspan: "7", class: "empty", text: translate("no_targets") })]));
       return;
@@ -1660,8 +1715,13 @@
           view.tip = p.error || view.detail;
           break;
         }
-        view.detail = translate(p.cooldown ? "ev_retry_cooldown" : "ev_retry", retryText(Number(p.retry_seconds) || 0), error(p.summary, p.error));
-        view.tip = translate(p.cooldown ? "ev_retry_cooldown" : "ev_retry", retryText(Number(p.retry_seconds) || 0), p.error || "");
+        // A timetable retry that runs at the next slot names that time
+        // (retry_at) instead of a delay.
+        var retryAt = parseTime(p.retry_at);
+        var retryKey = retryAt ? "ev_retry_slot" : p.cooldown ? "ev_retry_cooldown" : "ev_retry";
+        var retryWhen = retryAt ? time(p.retry_at) : retryText(Number(p.retry_seconds) || 0);
+        view.detail = translate(retryKey, retryWhen, error(p.summary, p.error));
+        view.tip = translate(retryKey, retryWhen, p.error || "");
         break;
       case "ignite_paused":
         // A pause for an invalid credential or a suspended account has no
@@ -1867,6 +1927,7 @@
     if (renderWindowButtons() && (history || historyLoading)) loadHistory();
     renderAccounts();
     renderTargets();
+    renderIgnitionSlots();
     renderEvents();
     renderLanguageNote();
     renderMcp();
@@ -3747,6 +3808,7 @@
     });
     settingsFilled = true;
     $("timezone-note").textContent = timezoneText();
+    renderIgnitionSlots();
     renderIgnitionOff();
     renderMcp();
   }
@@ -4649,6 +4711,7 @@
     var host = accountField ? accountFieldHost(e.target) : top ? saveHost(e.target) : null;
     if (host) editSaveState(host, e.target);
     if (e.target.name === "mcp_listen") renderMcp();
+    if (e.target.name === "ignition.start_hour" || e.target.name === "ignition.end_hour") renderIgnitionSlots();
   });
   $("mask-toggle").addEventListener("click", toggleMask);
   $("mcp-key-new").addEventListener("click", generateMcpKey);

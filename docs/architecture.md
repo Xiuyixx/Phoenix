@@ -262,7 +262,9 @@ Antigravity、Kimi 和 Grok 的响应头里没有额度。
 
 ### 时间
 
-`ignite.Schedule.DueAt` 按以下规则给出下一次点火时间：
+自动点火有两种方式（`ignition.mode`）：`reset`（默认，旧配置无此键时也是它）按 5 小时窗口的重置时间调度；`timetable` 按每天固定的时刻表调度。时刻按插件时区（`config.Config.Location`：`timezone`、`timezone_offset_hours`，都没有时跟随 CPA 进程）取本地整点。设置页的“自动点火”区可选择方式，并按填写的开始/结束小时列出时刻表推导出的时刻（`ignitionSlots`，与 `ignite.Schedule.SlotHours` 相同）；保存走与其他设置相同的 v8 管理接口路径。手动点火和自动重置后的点火不按这两种方式调度，见“重置”。
+
+按重置时间时，`ignite.Schedule.DueAt` 按以下规则给出下一次点火时间：
 
 1. 当天 `start_hour` 之前：等到 `start_hour`。
 2. 超过 `end_hour + end_grace_minutes`：等到第二天 `start_hour`。
@@ -270,9 +272,15 @@ Antigravity、Kimi 和 Grok 的响应头里没有额度。
 4. 重置时间在未来：`reset + grace_seconds`；不在当天时段内时等到第二天。
 5. 重置时间已过或未知：立即（受冷却和重试时间限制）。
 
-同一额度组中有 5 小时以外的窗口用完（剩余 ≤ 0.01%）且尚未到重置时间时，定时点火跳过这个额度组，不尝试、不计失败、不推送；引擎在该窗口的重置时间醒来，由下一次查询确认额度是否恢复。页面在点火状态中显示被哪个窗口挡住（`blocked_window`、`blocked_until`）。手动点火不受此限制。
+同一额度组中有 5 小时以外的窗口用完（剩余 ≤ 0.01%）且尚未到重置时间时，定时点火跳过这个额度组，不尝试、不计失败、不推送；引擎在该窗口的重置时间醒来，由下一次查询确认额度是否恢复。页面在点火状态中显示被哪个窗口挡住（`blocked_window`、`blocked_until`）。手动点火不受此限制。两种方式都如此；时刻表模式下该窗口在时刻的容差内恢复时仍在容差内点火，容差过后等下一个时刻。
 
-**滑动占位**：有些服务在窗口尚未开始时返回“当前时间加 5 小时”的重置时间，并且每次查询都向后移动。`ignite.Observe` 用连续两次主动观测判断：重置时间距当前约 5 小时（误差 120 秒），且两次观测间的移动量接近经过的时间（误差为经过时间的 2%，在 3 到 10 秒之间）。被动数据来自真实请求，请求本身会开始窗口，所以被动观测永远不是滑动占位。看到固定的未来重置时间会清空失败状态。
+**固定时刻表**（`ignition.mode: timetable`）：时刻从 `start_hour` 起每 5 小时一个（`ignite.SlotInterval`），最后一个不晚于 `end_hour`（`ignite.Schedule.daySlots`）；`end_hour` 不晚于 `start_hour` 时时段延续到第二天的 `end_hour`，第二天 `start_hour` 的时刻算第二天的。默认设置下时刻为 07:00、12:00、17:00、22:00。`end_grace_minutes` 在这个模式下不起作用。时刻按钟点计算（`SlotHours`）：夏令时跳过的钟点当天没有这个时刻，不顺延，也不改变当天其他时刻；重复的钟点只有一个时刻。
+
+每个时刻向每个可以自动点火的目标发一次点火请求，不判断它的 5 小时窗口这时是否在计时：窗口已在计时时请求不改变它的重置时间，代价只是一个很小的请求；窗口没在计时时它开始一个新窗口。一个时刻成功一次就结束（`last_success_epoch` 不早于这个时刻，手动点火和自动重置后的点火也算），上次成功存在 `state.json` 中，重启后同一时刻不重复；一轮点火中每个目标点完就保存一次状态。错过的时刻不补点：自动点火的请求只在时刻之后 10 分钟的容差（`ignite.SlotTolerance`）内发出，每个候选模型的请求发出前都检查（`ignite.Schedule.InSlot`），一轮点火拖过容差时剩下的请求不再发出，等下一个时刻，这不计失败。
+
+发送时间（`DueAt` 的时刻表分支）取时刻、读数中 5 小时窗口的重置时间两者中较晚的一个，再加 `grace_seconds`；重置只有加上 `grace_seconds` 不晚于时刻之后 9 分钟（`sendBy`：容差减去留给模型列表和请求本身的 1 分钟 `ignite.SendMargin`）时才参与，更晚的（占位的、还远的）直接不看，不夹到容差终点。没有时刻之后的重置读数、或读数明显早于上次成功所开窗口时，改看上次成功加 5 小时，规则相同；已知重置与它接近时以重置为准，成功记录在确认完成时，不让每个时刻逐格后移。`grace_seconds` 长于容差允许时请求在 `sendBy` 发出。冷却、重试和成功后保持期的结束（`HeldUntil`）晚于发送时间时等到它结束，晚于 `sendBy` 时跳过这个时刻；跳过的时刻对这个目标关闭（`closed_slot_epoch`，`Schedule.Plan` 和 `RecordFailure` 记录），保持期在容差内结束时也不再发送。主循环算出还没到的发送时间时把这个时刻和时间记在 `plan_slot_epoch`、`plan_due_epoch` 中（`Schedule.Plan`），同一时刻里发送时间只能维持或推后，不会因读数变化往前提，重启后仍有效。凭证失效、账号停用时暂停（见“凭证问题”），恢复后在下一个时刻继续，容差内恢复时在容差内点火。Kimi、Grok 不点火、Antigravity 默认不点及额度组勾选等目标规则与按重置时间时相同（`collectTargets`、`groupIgnitable`）。
+
+**滑动占位**：有些服务在窗口尚未开始时返回“当前时间加 5 小时”的重置时间，并且每次查询都向后移动。`ignite.Observe` 用连续两次主动观测判断：重置时间距当前约 5 小时（误差 120 秒），且两次观测间的移动量接近经过的时间（误差为经过时间的 2%，在 3 到 10 秒之间）。被动数据来自真实请求，请求本身会开始窗口，所以被动观测永远不是滑动占位。按重置时间时看到固定的未来重置时间会清空失败状态；时刻表模式下读数不改失败状态（`Schedule.Observe`），重试和熔断只按时间到期（最晚到下一个时刻）或在点火成功后结束，滑动占位只用于显示和点火确认。
 
 ### 请求
 
@@ -358,12 +366,14 @@ CPA 的模型列表来自它内置并定期更新的模型表，同一服务的�
 | 换模型 | `auth_not_found`、`unknown provider for model` | 换下一个候选 |
 | 上游拒绝模型 | 高风险错误中的 HTTP 400/404（`ignite.ModelRejected`） | 每次点火换一次候选，之后按高风险处理 |
 | 凭证失效、账号停用 | `failure.Diagnose` 给出 `auth` 或 `suspended`，见下文“凭证问题” | 暂停到凭证变化或手动点火成功 |
-| 高风险 | `ErrNotConfirmed`、`ErrNoModel`，HTTP 400/401/403/404/409/422/429，`not found`、`unsupported` 等 | 立即暂停到第二天 `start_hour`；429 发送限流通知 |
-| 临时 | CPA 本地冷却（`are cooling down`）、`auth_unavailable`，其他错误 | 按 `failure_retry_seconds × multiplier^(n-1)` 重试，第 `max_transient_failures` 次暂停到第二天 |
+| 高风险 | `ErrNotConfirmed`、`ErrNoModel`，HTTP 400/401/403/404/409/422/429，`not found`、`unsupported` 等 | 立即暂停到第二天 `start_hour`（时刻表模式到下一个时刻）；429 发送限流通知 |
+| 临时 | CPA 本地冷却（`are cooling down`）、`auth_unavailable`，其他错误 | 按 `failure_retry_seconds × multiplier^(n-1)` 重试，第 `max_transient_failures` 次暂停到第二天（时刻表模式到下一个时刻） |
 
 CPA 本地冷却带有 `reset_seconds` 且不超过 10 分钟时（`ignite.CooldownWait`），不计入失败次数，在冷却结束后再等 `grace_seconds` 重试。CPA 在 429 之后把凭证冷却到上游重置时间再加十几秒，额度在重置前用完时，重置后 3 秒的点火会撞上这段冷却。连续第二次冷却按普通临时错误计数，避免冷却不断续期时无限重试。
 
 **过期的 CPA 冷却**：CPA 收到账号级 429 后，把凭证冷却到上游报告的重置时间（7 天额度用完时可达数天），额度提前恢复（如重置卡）时不会自动解除。每轮查询后，`engine.checkCooldowns` 检查每个凭证：CPA 冷却还剩 10 分钟以上，且某个带 5 小时窗口的额度组在最近 15 分钟内的数据显示所有窗口都没有用完，就认为冷却已过期。每个冷却结束时间只推送一次（`state.json` 的 `cooldown_notices`），并记录 `cooldown_stale` 事件；状态接口的账号带 `cooldown_until` 和 `stale_cooldown`。插件不替用户清除冷却，因为那需要 CPA 管理密钥，并且会改变 CPA 的路由状态。
+
+时刻表模式下任何失败最多让目标跳过到下一个时刻：高风险错误和达到 `max_transient_failures` 的临时错误暂停到下一个时刻，之后每次失败都暂停到下一个时刻，直到成功；重试、CPA 冷却和过载的等待截到下一个时刻，结束晚于这个时刻的 `sendBy` 时这个时刻关闭（见“时间”），事件带 `retry_at` 写下一个时刻。按重置时间模式写入的暂停（到第二天 `start_hour`）在时刻表模式下也按失败后的第一个时刻结束（`RetryEnd`、`CircuitEnd`）。连续失败只在第一次暂停时推送通知，成功后重新计；同一段中之后的暂停只记 `ignite_paused` 事件，429 的 `credential_invalid` 事件也只记第一次。
 
 暂停时推送一次通知（`circuit_notified_until_epoch` 防止重复），成功或看到固定的未来重置时间后清空失败状态。通知和事件详情只写 `failure.Diagnose` 提炼的一句话（`summary`）：上游的完整错误是多行 JSON，只保留在事件的 `error` 和状态的 `last_error` 中。HTTP 429（不含 CPA 本地冷却）暂停时发送限流通知代替暂停通知，并记录 `reason` 为 `rate_limited` 的 `credential_invalid` 事件。
 
@@ -437,11 +447,11 @@ Did Codex Reset 每 `poll_seconds` 秒（最少 300 秒，对齐时间边界）�
 
 | 文件 | 内容 |
 | --- | --- |
-| `state.json` | `groups`：每个窗口的通知基线和最近一次成功主动查询确认的窗口集合；`scheduler`：每个额度组的点火状态；`codex_reset_updates`：已见记录和已推送的排期；`cooldown_notices`：已提醒的过期冷却；`language`：通知语言；`plans`：各账号的原始套餐值、上次单独读取套餐的时间、上次主动查询的窗口、重读截止时间和待发送的套餐变化通知；`credentials`：各账号的凭证问题、指纹和通知状态（见“凭证问题”）。写入临时文件后替换 |
+| `state.json` | `groups`：每个窗口的通知基线和最近一次成功主动查询确认的窗口集合；`scheduler`：每个额度组的点火状态，含时刻表模式的计划时刻与关闭的时刻（`plan_slot_epoch`、`plan_due_epoch`、`closed_slot_epoch`）；`codex_reset_updates`：已见记录和已推送的排期；`cooldown_notices`：已提醒的过期冷却；`language`：通知语言；`plans`：各账号的原始套餐值、上次单独读取套餐的时间、上次主动查询的窗口、重读截止时间和待发送的套餐变化通知；`credentials`：各账号的凭证问题、指纹和通知状态（见“凭证问题”）。写入临时文件后替换 |
 | `history/YYYY-MM-DD.jsonl` | 按 UTC 日期分文件的额度样本和事件 |
 | `instance.lock` | 实例锁 |
 
-历史记录每行一个 JSON：样本为 `{"k":"s","t":秒,"g":额度组,"w":窗口,"r":剩余,"x":重置,"s":"active|passive"}`，事件为 `{"k":"e","t":秒,"g":额度组,"e":类型,"v":级别,"m":文本,"l":标签,"d":详情,"p":参数,"a":账号}`，`a` 是账号的 auth index，只有凭证事件有。`m` 和 `d` 是写给 CPA 日志的中文；`p` 是页面拼出事件文字所需的值：`ignite` 和 `ignite_manual` 为 `model`、`reset`，自动点火的 `ignite_failed` 为 `retry_seconds`、`error`、`summary` 和可选的 `cooldown`，手动点火的 `ignite_failed` 为 `manual`（`1`）、`error`、`summary`，`ignite_paused` 为 `until`、`error`、`summary` 和可选的 `reason`（`reason` 为 `auth` 或 `suspended` 时没有 `until`），`credential_invalid` 为 `reason`、`status`、`code`、`summary`、`appeal_url`、`source`（`ignite` 或 `query`），限流时还有 `until`，`credential_restored` 为 `source`，`model_refused` 为 `model`、`fallback`、`hours`，`notify` 为 `title`、`notify_kind`，`notify_failed` 为 `title`、`error`、`notify_kind`（`quota`、`recovery`、`reminder`、`cooldown`、`plan`、`circuit`、`credential`、`suspended`、`rate_limited`、`credential_ok`、`codex_reset`），恢复通知还有 `windows`（以逗号连接的窗口 ID），`cooldown_stale` 为 `until`，`plan_change` 为 `from`、`to`（套餐名），`codex_reset` 为 `count`；`reset` 和 `exhausted` 为 `window`、`remaining`、`kind`（`5h`、`7d` 或空）、`label`（窗口短名）及可选的 `reset`；时间为 RFC 3339 UTC。主动样本每次都写；被动样本只在数值或重置时间变化时写，同一窗口每分钟最多一次，期间的新值暂存在 `pendingSamp`，满一分钟后写入。历史接口对超过 2 天的范围分段，每段取最后一个样本：超过 2 天按 10 分钟，超过 4 天按 15 分钟，超过 8 天按 30 分钟，超过 15 天按 1 小时，使这些范围的每个系列不超过约 800 个点（图表约 1000 像素宽）。2 天及以内不分段。分段长度在响应的 `bucket_seconds` 中。每个系列还带有 `resets: [[t, x], ...]`，两个值均为 Unix 秒，表示从样本时间 `t` 起预定重置时间为 `x`。此数组在点降采样之前按原始样本生成，按 `t` 升序；相邻原始样本的非零 `x` 相差超过 60 秒才记为变化，已知与未知之间的切换始终记录，未知使用 `x=0`。范围前生效项使用范围开始前时间最大的样本的 `[t, x]`，其 `t` 可以早于样本的一天前导范围，不要求是该 `x` 首次出现的时间；整个系列从未有重置时间时返回空数组。`points` 仍为 `[t, remaining, passive]`，分段规则独立于重置事件。每个系列带有 `label`（含账号后缀，例如 `ChatGPT#user@example.com`）和 `source_label`（不含后缀），页面按服务和 `source_label` 合并同一额度的多个账号。
+历史记录每行一个 JSON：样本为 `{"k":"s","t":秒,"g":额度组,"w":窗口,"r":剩余,"x":重置,"s":"active|passive"}`，事件为 `{"k":"e","t":秒,"g":额度组,"e":类型,"v":级别,"m":文本,"l":标签,"d":详情,"p":参数,"a":账号}`，`a` 是账号的 auth index，只有凭证事件有。`m` 和 `d` 是写给 CPA 日志的中文；`p` 是页面拼出事件文字所需的值：`ignite` 和 `ignite_manual` 为 `model`、`reset`，自动点火的 `ignite_failed` 为 `retry_seconds`、`error`、`summary` 和可选的 `cooldown`、`retry_at`（时刻表模式下重试在下一个时刻时），手动点火的 `ignite_failed` 为 `manual`（`1`）、`error`、`summary`，`ignite_paused` 为 `until`、`error`、`summary` 和可选的 `reason`（`reason` 为 `auth` 或 `suspended` 时没有 `until`），`credential_invalid` 为 `reason`、`status`、`code`、`summary`、`appeal_url`、`source`（`ignite` 或 `query`），限流时还有 `until`，`credential_restored` 为 `source`，`model_refused` 为 `model`、`fallback`、`hours`，`notify` 为 `title`、`notify_kind`，`notify_failed` 为 `title`、`error`、`notify_kind`（`quota`、`recovery`、`reminder`、`cooldown`、`plan`、`circuit`、`credential`、`suspended`、`rate_limited`、`credential_ok`、`codex_reset`），恢复通知还有 `windows`（以逗号连接的窗口 ID），`cooldown_stale` 为 `until`，`plan_change` 为 `from`、`to`（套餐名），`codex_reset` 为 `count`；`reset` 和 `exhausted` 为 `window`、`remaining`、`kind`（`5h`、`7d` 或空）、`label`（窗口短名）及可选的 `reset`；时间为 RFC 3339 UTC。主动样本每次都写；被动样本只在数值或重置时间变化时写，同一窗口每分钟最多一次，期间的新值暂存在 `pendingSamp`，满一分钟后写入。历史接口对超过 2 天的范围分段，每段取最后一个样本：超过 2 天按 10 分钟，超过 4 天按 15 分钟，超过 8 天按 30 分钟，超过 15 天按 1 小时，使这些范围的每个系列不超过约 800 个点（图表约 1000 像素宽）。2 天及以内不分段。分段长度在响应的 `bucket_seconds` 中。每个系列还带有 `resets: [[t, x], ...]`，两个值均为 Unix 秒，表示从样本时间 `t` 起预定重置时间为 `x`。此数组在点降采样之前按原始样本生成，按 `t` 升序；相邻原始样本的非零 `x` 相差超过 60 秒才记为变化，已知与未知之间的切换始终记录，未知使用 `x=0`。范围前生效项使用范围开始前时间最大的样本的 `[t, x]`，其 `t` 可以早于样本的一天前导范围，不要求是该 `x` 首次出现的时间；整个系列从未有重置时间时返回空数组。`points` 仍为 `[t, remaining, passive]`，分段规则独立于重置事件。每个系列带有 `label`（含账号后缀，例如 `ChatGPT#user@example.com`）和 `source_label`（不含后缀），页面按服务和 `source_label` 合并同一额度的多个账号。
 
 管理历史查询通过 `store.History.QueryWindow` 单遍扫描保留记录。每个系列在范围外只保留时间最大的一个前驱样本，以及是否出现过非零重置时间的标记；同一时间的前驱取最后补写值，乱序补写不会覆盖较新的前驱。范围内记录收集后按时间稳定排序，再计算重置变化、点降采样和事件。前驱在一天前导范围内时也作为 `points` 的起始点，更早的前驱只提供重置状态；范围内没有样本的系列不输出。内存为 `O(系列数 + 范围内记录数)`，不对范围外记录排序，不创建磁盘临时文件，不依赖临时目录。扫描循环和范围内处理保留 context 取消检查。
 

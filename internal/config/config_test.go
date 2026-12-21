@@ -232,3 +232,26 @@ func TestParseAccountWeightsDropsInvalidWeights(t *testing.T) {
 		t.Fatalf("account weights %v", cfg.AccountWeights)
 	}
 }
+
+func TestParseIgnitionMode(t *testing.T) {
+	// A config without the key, and an unknown value, keep reset mode.
+	for _, raw := range []string{"", "ignition:\n  start_hour: 8\n", "ignition:\n  mode: hourly\n"} {
+		cfg, err := Parse([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Ignition.Mode != IgnitionModeReset || cfg.Ignition.Timetable() {
+			t.Fatalf("%q: mode %q, want reset", raw, cfg.Ignition.Mode)
+		}
+	}
+	cfg, err := Parse([]byte("ignition:\n  mode: timetable\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Ignition.Mode != IgnitionModeTimetable || !cfg.Ignition.Timetable() {
+		t.Fatalf("mode %q, want timetable", cfg.Ignition.Mode)
+	}
+	if cfg.Ignition.StartHour != 7 || cfg.Ignition.EndHour != 22 {
+		t.Fatalf("a partial ignition block keeps the hour defaults: %+v", cfg.Ignition)
+	}
+}
