@@ -91,7 +91,7 @@
       <span><i class="swatch pace"></i><span data-i18n="pace_reference">匀速参考</span></span>
       <span id="legend-pace-extended" hidden><i class="swatch pace-extended"></i><span data-i18n="legend_pace_extended">匀速参考往回延长到本周期起点（周期中途预定重置变了）</span></span>
       <span><i class="swatch projection"></i><span id="legend-projection">按当前速度的延长线</span></span>
-      <span id="legend-estimated" hidden><i class="swatch estimated"></i><span data-i18n="legend_estimated">合计中有账号缺数据，按它已有的读数和重置时间估算</span></span>
+      <span id="legend-estimated" hidden><i class="swatch estimated"></i><span data-i18n="legend_estimated">缺数据的时段按已有的读数和重置时间估算</span></span>
       <span class="muted" data-i18n="legend_inactive">已停用：账号不再报告这个窗口，保留到最后一个数据点移出所选范围</span>
       <span class="muted" data-i18n="legend_pooled">多账号的服务显示合计额度，点击行查看详情，再点一次展开各账号</span>
     </p>
@@ -237,6 +237,9 @@
         <h2 class="card-title"><span data-i18n="services">服务</span></h2>
         <div class="checks" id="monitor-rows"></div>
         <p class="hint" data-i18n="monitor_hint">勾选要监控额度的服务。</p>
+        <div class="field-label" data-i18n="shown_groups">显示的额度组</div>
+        <div id="shown-groups"></div>
+        <p class="hint" data-i18n="shown_groups_hint">取消勾选后，该额度组不在概览和图表中显示；监控、点火和通知不受影响。</p>
       </section>
 
       <section class="card settings-section">

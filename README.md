@@ -162,7 +162,7 @@ sudo systemctl restart cliproxyapi
 
 Phoenix 通过主动轮询（默认每 300 秒）与被动接收 CPA 的 usage 回调两条路径收集额度数据，覆盖 5 小时与 7 天两个窗口。没有收到有效额度数据时，页面显示等待状态，不会把缺失数据当成 100% 或 0% 使用量。
 
-额度采样会持久化到插件数据目录下的历史文件（默认保留 40 天），管理页面用“额度变化”图表展示：总览按采样点着色（满/高/中/低/空五档），可点开单账号详情曲线（含匀速参考线、预测线与重置标记），支持 5 小时 / 7 天窗口与时间范围切换。
+额度采样会持久化到插件数据目录下的历史文件（默认保留 40 天），管理页面用“额度变化”图表展示：总览按采样点着色（满/高/中/低/空五档，与额度条同色），可点开单账号详情曲线（含匀速参考线、预测线与重置标记），支持 5 小时 / 7 天窗口与时间范围切换。缺数据的时段按已有读数和重置时间估算（跨重置回满），估算段在详情图为半透明实线、在概览条带中更淡，悬停标注“（估算）”；匀速参考线、速率与样本数只用真实样本。账号读不到或登录失效时卡片留在原组显示原因，不计入合计，恢复读到后自动恢复。额度卡底部标注读数来源（主动查询 / 被动读取）与读取时间。
 
 设置页的“账号”区支持拖动排序、填写名称与权重，卡片与图表的顺序跟随账号顺序；名称取自 CPA 凭证备注的第一行。
 
@@ -228,7 +228,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | 配置 | 作用 |
 | --- | --- |
 | `enabled` | Phoenix 总开关。关闭后插件保留注册能力，但不执行主动功能。 |
-| `bark_url` / `bark_group` / `bark_icon` | Bark 推送地址（到 device key 为止）、通知分组（默认 `CPA`）、通知图标（默认空）。 |
+| `bark_url` / `bark_group` / `bark_icon` | Bark 推送地址（到 device key 为止）、通知分组（默认 `CPA`）、通知图标（默认空；标题自带 🟢/🟡/🔴 三色状态标记）。 |
 | `webhook` | 自定义 webhook：`url`、`method`、`headers`、`body`、`success_json`；`url` 为空时不启用。 |
 | `notice_threshold` / `low_threshold` / `critical_threshold` | 提醒阈值（剩余百分比），默认 `20` / `10` / `5`，须从高到低。旧配置的 `alerts.thresholds` 数组仅在三个新阈值均未写时映射。 |
 | `telegram` | Telegram 推送：`bot_token`、`chat_ids`（多个用分号分隔）、`enabled`；`bot_token` 为空时不启用。 |
@@ -254,6 +254,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | `history_retention_days` | 额度历史保留天数，默认 `40`。 |
 | `data_dir` | 状态和历史目录，默认插件目录下的 `data/phoenix`。 |
 | `account_weights` / `account_order` | 账号权重与账号顺序（设置页拖动排序后保存）。 |
+| `hidden_groups` | 页面不显示的额度组，格式为 `服务|额度组名`，如 `kimi|Kimi`；设置页“服务”区的“显示的额度组”可勾选。隐藏后概览与图表不显示该组，监控、点火与通知不受影响。 |
 
 设置页面可以修改通知、提醒规则、点火与高级字段。保存时页面调用 CPA 的管理接口 `PATCH /v0/management/plugins/phoenix/config`，每次带一个随机 `config_token`；CPA 合并后写入 `config.yaml` 并重新下发给插件，页面等到自己的 token 被回显才显示“已生效”，重启后配置仍然有效。管理接口返回的模型列表 API key 与 MCP 密钥一律脱敏，页面留空表示不修改。
 
