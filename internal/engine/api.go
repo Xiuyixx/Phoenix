@@ -327,6 +327,9 @@ type GroupStatus struct {
 	Label       string         `json:"label"`
 	SourceLabel string         `json:"source_label"`
 	Windows     []WindowStatus `json:"windows"`
+	// Unread is set while the account cannot be read (AccountStatus
+	// Unread); the group stays on the page with its last windows, if any.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // AccountStatus is one credential on the status page.
@@ -347,8 +350,12 @@ type AccountStatus struct {
 	// CredentialProblem is "auth" when the provider rejects the credential
 	// and "suspended" when it disabled the account, see
 	// store.CredentialState; empty otherwise.
-	CredentialProblem string        `json:"credential_problem,omitempty"`
-	Groups            []GroupStatus `json:"groups"`
+	CredentialProblem string `json:"credential_problem,omitempty"`
+	// Unread is "sign_in" while the credential is rejected or the account
+	// is suspended, and "unreadable" while the last quota query failed;
+	// empty while the account reads normally. Error holds the reason.
+	Unread string        `json:"unread,omitempty"`
+	Groups []GroupStatus `json:"groups"`
 	// Plan is the name of the account's plan, empty while it is not known,
 	// and DefaultWeight the weight of the account in the total of several
 	// accounts when account_weights does not set one.
@@ -406,12 +413,24 @@ type ProviderInfo struct {
 	// by GroupsHint.
 	Groups     []string        `json:"groups,omitempty"`
 	GroupsHint *providers.Text `json:"groups_hint,omitempty"`
+	// QuotaGroups are the source labels of the provider's quota groups,
+	// for the shown-groups settings; accounts may report more.
+	QuotaGroups []string `json:"quota_groups,omitempty"`
+}
+
+// quotaGroupLabels lists each provider's quota group source labels.
+var quotaGroupLabels = map[string][]string{
+	"codex":       {"GPT"},
+	"claude":      {"Claude", "Fable"},
+	"antigravity": {"Gemini", "Claude / GPT"},
+	"kimi":        {"Kimi"},
+	"xai":         {"Grok"},
 }
 
 func providerInfos() []ProviderInfo {
 	var out []ProviderInfo
 	for _, p := range providers.All() {
-		info := ProviderInfo{ID: p.ID, Title: p.Title, Ignite: p.Ignition != nil}
+		info := ProviderInfo{ID: p.ID, Title: p.Title, Ignite: p.Ignition != nil, QuotaGroups: quotaGroupLabels[p.ID]}
 		if p.Ignition != nil {
 			hint := p.Ignition.Hint
 			info.ModelHint = &hint
@@ -531,6 +550,12 @@ func (e *Engine) Status() Status {
 
 			CredentialProblem: e.credProblems[cred.AuthIndex],
 		}
+		switch {
+		case account.CredentialProblem != "":
+			account.Unread = "sign_in"
+		case account.Error != "":
+			account.Unread = "unreadable"
+		}
 		plan := providers.PlanOf(cred.Provider, e.plans[cred.AuthIndex])
 		account.Plan, account.DefaultWeight = plan.Name, plan.Weight
 		var groups []*GroupView
@@ -550,7 +575,7 @@ func (e *Engine) Status() Status {
 			account.StaleCooldown = staleCooldown(cred, groups, now)
 		}
 		for _, group := range groups {
-			gs := GroupStatus{Key: group.Key, Label: group.Label, SourceLabel: group.SourceLabel}
+			gs := GroupStatus{Key: group.Key, Label: group.Label, SourceLabel: group.SourceLabel, Unread: account.Unread != ""}
 			for _, w := range group.Windows {
 				gs.Windows = append(gs.Windows, WindowStatus{
 					ID:            w.ID,
@@ -727,6 +752,16 @@ func (e *Engine) historyContext(ctx context.Context, span time.Duration, kind st
 	visit := func(record store.Record) error {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// The page's history leaves out samples of quota groups the
+		// engine no longer knows, such as a removed account's: without
+		// the group's provider and label the page could only name them
+		// by the internal key, and hidden_groups could not hide them.
+		// The files keep them; the MCP history (bounded) keeps them too.
+		if !bounded && record.Kind == "s" {
+			if _, known := labels[record.Group]; !known {
+				return nil
+			}
 		}
 		key := record.Group + "|" + record.Window
 		if !bounded && record.Kind == "s" {

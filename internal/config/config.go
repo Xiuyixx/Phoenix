@@ -262,6 +262,26 @@ type Config struct {
 	// AccountOrder lists credential file names in display order. Accounts
 	// absent from the list follow the provider and account-name order.
 	AccountOrder []string `yaml:"account_order" json:"account_order"`
+	// HiddenGroups lists quota groups the page does not show, as
+	// "<provider>|<source label>", such as "kimi|Kimi". Monitoring,
+	// ignition and notifications are unaffected.
+	HiddenGroups []string `yaml:"hidden_groups,omitempty" json:"hidden_groups,omitempty"`
+}
+
+// GroupID is the hidden_groups entry of a quota group.
+func GroupID(provider, sourceLabel string) string { return provider + "|" + sourceLabel }
+
+// GroupHidden reports whether hidden_groups hides the quota group.
+func (c Config) GroupHidden(provider, sourceLabel string) bool {
+	if sourceLabel == "" {
+		return false
+	}
+	for _, id := range c.HiddenGroups {
+		if id == GroupID(provider, sourceLabel) {
+			return true
+		}
+	}
+	return false
 }
 
 // DefaultProvider returns the built-in settings for provider.
@@ -552,6 +572,7 @@ func (c *Config) normalize() {
 	}
 	// A weight must be a positive finite number; others are dropped, so the
 	// account uses the default of its plan.
+	c.HiddenGroups = hiddenGroups(c.HiddenGroups)
 	for name, weight := range c.AccountWeights {
 		if !(weight > 0) || math.IsInf(weight, 0) {
 			delete(c.AccountWeights, name)
@@ -591,4 +612,27 @@ func (c Config) PollInterval() time.Duration {
 // RequestTimeout returns the timeout for one upstream HTTP request.
 func (c Config) RequestTimeout() time.Duration {
 	return time.Duration(c.RequestTimeoutSeconds) * time.Second
+}
+
+// hiddenGroups trims hidden_groups entries and drops empty ones and
+// duplicates, keeping the order.
+func hiddenGroups(ids []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, id := range ids {
+		provider, label, ok := strings.Cut(strings.TrimSpace(id), "|")
+		provider, label = strings.TrimSpace(provider), strings.TrimSpace(label)
+		if !ok || provider == "" || label == "" {
+			continue
+		}
+		if p := providers.Lookup(provider); p != nil {
+			provider = p.ID
+		}
+		id = GroupID(provider, label)
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }

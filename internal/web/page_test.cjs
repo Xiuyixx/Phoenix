@@ -345,13 +345,13 @@ test("account cards keep only identity in the heading and place actions after th
     children.filter(Boolean).forEach(child => node.appendChild(child));
     return node;
   };
-  const ctx = context(["renderAccounts"], {
+  const ctx = context(["renderAccounts", "hiddenGroups", "groupHidden", "accountUnread"], {
     accountDrag: null, accountsBehind: false, SENSITIVE: "account-sensitive",
     status: { accounts: [
       { name: "a", provider: "codex", title: "GPT#first", email: "first@example.com", plan: "Pro", groups: [] },
       { name: "b", provider: "codex", title: "GPT#second", email: "second@example.com", groups: [] },
     ] },
-    rawConfig: {}, masked: false, renderAccountSettings: () => {}, accountWeight: () => 2,
+    rawConfig: {}, masked: false, renderAccountSettings: () => {}, accountWeight: () => 2, providerList: () => [], providerTitle: id => id,
     fmtWeight: String, parseTime: () => null, $: () => cards,
     clear: node => { node.textContent = ""; }, el: element,
     translate: (key, value) => value === undefined ? key : key + ": " + value,
@@ -1513,4 +1513,164 @@ test("config and rename writes use the v8 management endpoints", () => {
   // own endpoints may stay under /v0.
   assert.doesNotMatch(source, /\/v0\/management\/(plugins|auth-files)/);
   assert.match(source, /var API = "\/v0\/management\/phoenix";/);
+});
+
+test("a single account line estimates its gaps and its tail, but not before the first sample or past an ended window", () => {
+  const ctx = context(["valueAt", "resetAsOf", "gapValue", "estimateLine", "lineAt"], { RESET_JUMP: 5 });
+  const t0 = 1000000, limit = 900, step = 300;
+  // Same cycle: estimated points at step multiples, straight between samples.
+  const falling = ctx.estimateLine([[t0, 60, 0], [t0 + 4000, 40, 1]], [[t0, t0 + 9000]], limit, step, t0 + 4000, false);
+  const estimated = falling.filter((p) => p[5] === 1);
+  assert.ok(estimated.length > 5);
+  estimated.forEach((p) => assert.equal(p[0] % step, 0));
+  assert.equal(falling[0][5], 0);
+  assert.equal(falling.at(-1)[5], 0);
+  assert.equal(ctx.lineAt(falling, t0 + 2000)[5], 1);
+  assert.ok(Math.abs(ctx.lineAt(falling, t0 + 2000)[1] - 50) < 1);
+  assert.equal(ctx.lineAt(falling, t0 - 1), null);
+  // Across a reset: held until the reset, full at the reset, then down
+  // to the next sample; the reset carries two points so the line breaks.
+  const across = ctx.estimateLine([[t0, 10, 0], [t0 + 4000, 80, 0]],
+    [[t0, t0 + 2000], [t0 + 4000, t0 + 20000]], limit, step, t0 + 4000, false);
+  const atReset = across.filter((p) => p[0] === t0 + 2000);
+  assert.deepEqual(plain(atReset.map((p) => [p[1], p[5]])), [[10, 1], [100, 1]]);
+  assert.equal(ctx.lineAt(across, t0 + 3000)[1], 90);
+  // The tail is estimated up to now, across the reset to full; an ended
+  // window gets no tail.
+  const tail = ctx.estimateLine([[t0, 30, 0]], [[t0, t0 + 2000]], limit, step, t0 + 5000, false);
+  assert.deepEqual(plain(tail.at(-1).slice(0, 2)), [t0 + 5000, 100]);
+  assert.equal(tail.at(-1)[5], 1);
+  const ended = ctx.estimateLine([[t0, 30, 0]], [[t0, t0 + 2000]], limit, step, t0 + 5000, true);
+  assert.equal(ended.length, 1);
+  // A short gap is measured, not estimated.
+  const dense = ctx.estimateLine([[t0, 60, 0], [t0 + 600, 59, 0]], [], limit, step, t0 + 600, false);
+  assert.ok(dense.every((p) => p[5] === 0));
+  // The detail line and legend draw estimates solid at 0.7, with no
+  // projection or end dot from an estimated latest point.
+  assert.match(source, /if \(run\.estimated\) line\["stroke-opacity"\] = 0\.7;/);
+  assert.doesNotMatch(source, /run\.estimated\) \{ line\["stroke-dasharray"\]/);
+  assert.match(source, /if \(last\[5\]\) return null;/);
+  assert.match(source, /!ended && !last\[5\] && lastRun\.end/);
+  const css = fs.readFileSync(path.join(__dirname, "page.css"), "utf8");
+  assert.match(css, /\.legend \.swatch\.estimated \{[^}]*border-top: 2px solid[^}]*opacity: 0\.7/);
+});
+
+test("hidden quota groups leave the cards and the chart, and can be shown again from the settings", () => {
+  const ctx = context(["hiddenGroups", "groupHidden", "shownGroupChoices"], {
+    status: {
+      config: { hidden_groups: ["kimi|Kimi", " antigravity|Claude / GPT "] },
+      group_order: ["Claude", "GPT", "Gemini", "Kimi", "Grok", "Fable", "Claude / GPT"],
+      accounts: [{ provider: "antigravity", groups: [
+        { source_label: "Gemini", windows: [{}] }, { source_label: "Claude / GPT", windows: [{}] },
+        { source_label: "", windows: [] },
+      ] }],
+    },
+  });
+  const hidden = ctx.hiddenGroups();
+  assert.equal(ctx.groupHidden(hidden, "kimi", "Kimi"), true);
+  assert.equal(ctx.groupHidden(hidden, "antigravity", "Claude / GPT"), true);
+  assert.equal(ctx.groupHidden(hidden, "antigravity", "Gemini"), false);
+  assert.equal(ctx.groupHidden(hidden, "codex", ""), false);
+  // The settings offer the provider's groups, the seen ones and the
+  // hidden ones, without the retired empty group.
+  assert.deepEqual(plain(ctx.shownGroupChoices(
+    { id: "antigravity", title: "Antigravity", quota_groups: ["Gemini", "Claude / GPT"] },
+    ["antigravity|Claude / GPT"])), ["Gemini", "Claude / GPT"]);
+  assert.deepEqual(plain(ctx.shownGroupChoices(
+    { id: "kimi", title: "Kimi", quota_groups: ["Kimi"] }, ["kimi|Kimi"])), ["Kimi"]);
+  // Saving writes the unchecked boxes as hidden_groups.
+  assert.match(source, /patch\.hidden_groups = /);
+  assert.match(source, /data-shown-group/);
+});
+
+test("an unreadable account stays on its card with the reason, and a hidden or retired group shows nothing", () => {
+  const cards = saveNode("DIV");
+  const element = (tag, attrs = {}, children = []) => {
+    const node = saveNode(tag.toUpperCase(), attrs);
+    if (attrs.text) node.textContent = attrs.text;
+    children.filter(Boolean).forEach(child => node.appendChild(child));
+    return node;
+  };
+  const text = node => (node.textContent || "") + node.children.map(text).join(" ");
+  const ctx = context(["renderAccounts", "hiddenGroups", "groupHidden", "accountUnread"], {
+    accountDrag: null, accountsBehind: false, SENSITIVE: "account-sensitive",
+    status: { config: { hidden_groups: ["kimi|Kimi"] }, providers: [{ id: "kimi", title: "Kimi", quota_groups: ["Kimi"] }], accounts: [
+      { name: "a", provider: "codex", title: "GPT#a", email: "a@example.com", error: "HTTP 500", unread: "unreadable",
+        groups: [{ source_label: "GPT", windows: [{}] }, { source_label: "", windows: [] }] },
+      { name: "b", provider: "claude", title: "Claude#b", email: "b@example.com", credential_problem: "auth", groups: [] },
+      { name: "c", provider: "kimi", title: "Kimi#c", email: "c@example.com",
+        groups: [{ source_label: "Kimi", windows: [{}] }] },
+    ] },
+    rawConfig: {}, masked: false, renderAccountSettings: () => {}, accountWeight: () => 1,
+    providerList: () => ctx.status.providers, providerTitle: id => id,
+    fmtWeight: String, parseTime: () => null, $: () => cards,
+    clear: node => { node.textContent = ""; node.children = []; }, el: element,
+    translate: (key, value) => value === undefined ? key : key + ": " + value,
+    maskedNodes: t => [element("span", { text: t })],
+    quotaRow: () => element("div", { class: "quota-row", text: "50%" }),
+    freshness: () => null,
+    snapshotButton: label => element("button", { class: "snapshot" }),
+  });
+  ctx.renderAccounts();
+  assert.equal(cards.children.length, 2);
+  assert.match(text(cards.children[0]), /unread：HTTP 500/);
+  assert.match(text(cards.children[0]), /50%/);
+  assert.match(text(cards.children[1]), /unread_sign_in/);
+});
+
+test("the chart keeps an unreadable account out of the total and drops hidden groups", () => {
+  const t0 = 1000000, now = t0 + 7200;
+  const series = (group, provider, label, auth, value) => ({
+    group, window: "five-hour", window_label: "5h", kind: "5h", label, source_label: label,
+    provider, auth_index: auth, points: [[t0, value, 0]], resets: [[t0, now + 3600]],
+  });
+  const account = (auth, provider, label, extra) => Object.assign({
+    auth_index: auth, provider, email: auth + "@example.com", name: auth,
+    groups: [{ key: provider + ":" + auth, label, source_label: label,
+      windows: [{ id: "five-hour", kind: "5h", short: "5h", remaining: 50, reset: null }] }],
+  }, extra || {});
+  const ctx = context(["valueAt", "resetAsOf", "gapValue", "estimateLine", "lineAt", "cycleFloor",
+    "pooled", "pooledRow", "chartRows", "hiddenGroups", "groupHidden", "accountUnread", "windowKind"], {
+    RESET_JUMP: 5, historyWindow: "5h", chartSort: "default",
+    status: { config: { hidden_groups: ["kimi|Kimi"] }, group_order: ["GPT", "Kimi"], accounts: [
+      account("a", "codex", "GPT"), account("b", "codex", "GPT", { unread: "unreadable", error: "HTTP 500" }),
+      account("c", "kimi", "Kimi"),
+    ] },
+    history: { from: new Date(t0 * 1000).toISOString(), to: new Date(now * 1000).toISOString(), series: [
+      series("codex:a", "codex", "GPT", "a", 60), series("codex:b", "codex", "GPT", "b", 20),
+      series("kimi:c", "kimi", "Kimi", "c", 90),
+    ] },
+    accountWeight: () => 1, gapLimit: () => 900, sampleStep: () => 300, parseTime: () => null,
+  });
+  const rows = ctx.chartRows();
+  assert.equal(rows.length, 2);
+  assert.ok(!rows[0].children, "the readable account alone is not pooled with the unreadable one");
+  assert.equal(rows[0].unread, "");
+  assert.equal(rows[1].unread, "unreadable");
+  // The readable row estimates its tail to now; the unreadable one does not.
+  assert.equal(rows[0].points.at(-1)[0], now);
+  assert.equal(rows[0].points.at(-1)[5], 1);
+  assert.equal(rows[1].points.at(-1)[0], t0);
+  assert.equal(rows[0].samples.length, 1);
+});
+
+test("the card foot names the reading source and when it was read", () => {
+  const element = (tag, attrs = {}, children = []) => ({ tag, attrs, children, text: attrs.text || "" });
+  const words = { source_active: "主动", source_passive: "被动",
+    read_active: "主动查询于 {0}", read_passive: "被动读取于 {0}" };
+  const ctx = context(["freshness"], {
+    el: element, parseTime: v => v ? new Date(v) : null,
+    translate: (key, value) => words[key].replace("{0}", value || ""),
+    fmtAgo: () => "5 分钟前", fmtDateTime: () => "12:00",
+  });
+  const active = ctx.freshness({ windows: [
+    { source: "passive", observed_at: "2026-12-21T11:50:00Z" },
+    { source: "active", observed_at: "2026-12-21T11:55:00Z" },
+  ] });
+  assert.equal(active.children[0].text, "主动");
+  assert.equal(active.children[1].text, "主动查询于 5 分钟前");
+  const passive = ctx.freshness({ windows: [{ source: "passive", observed_at: "2026-12-21T11:55:00Z" }] });
+  assert.equal(passive.children[0].text, "被动");
+  assert.equal(passive.children[1].text, "被动读取于 5 分钟前");
+  assert.equal(ctx.freshness({ windows: [] }), null);
 });
