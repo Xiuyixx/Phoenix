@@ -1,5 +1,6 @@
 // Package notify sends notifications for quota changes, ignition pauses and
-// Did Codex Reset signals through Telegram, Bark and a user-defined webhook.
+// reset signals (ResetSource) through Telegram, Bark and a user-defined
+// webhook.
 package notify
 
 import (
@@ -30,6 +31,7 @@ const (
 	KindStale      = "stale"
 	KindPlan       = "plan"
 	KindCodexReset = "codex_reset"
+	KindAgyReset   = "agy_reset"
 	KindTest       = "test"
 	// KindReset is a completed or half-completed reset-credit reset.
 	KindReset = "reset"

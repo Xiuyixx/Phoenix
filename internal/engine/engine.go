@@ -590,7 +590,7 @@ func (e *Engine) run() {
 
 	now := e.now()
 	nextPoll := now
-	nextFeed := now
+	feeds := resetFeeds(now)
 	nextRelease := now
 	nextEnabledCheck := now
 	nextPrune := now
@@ -613,10 +613,7 @@ func (e *Engine) run() {
 
 		if enabled {
 			e.drainUsage(ctx)
-			if cfg.CodexResetUpdates.Enabled && !now.Before(nextFeed) {
-				e.pollResetFeed(ctx, cfg)
-				nextFeed = alignedAfter(e.now(), time.Duration(cfg.CodexResetUpdates.PollSeconds)*time.Second)
-			}
+			e.pollResetFeeds(ctx, cfg, feeds, now)
 			e.maybeReadModels(ctx, cfg, !now.Before(nextPoll))
 			if !now.Before(nextPoll) {
 				e.poll(ctx, cfg, nextPoll, "", false)
@@ -632,7 +629,7 @@ func (e *Engine) run() {
 			}
 			// Last in the round: queries and ignitions that are due run first.
 			// The request still holds the loop for up to the request timeout
-			// when GitHub does not answer, like Did Codex Reset.
+			// when GitHub does not answer, like the reset signals (feeds).
 			if releaseAutoCheck && release.Comparable(e.version) && !now.Before(nextRelease) {
 				nextRelease = e.checkRelease(ctx, cfg)
 			}
@@ -644,7 +641,7 @@ func (e *Engine) run() {
 		e.nextPoll = nextPoll
 		e.mu.Unlock()
 
-		wait := e.nextWake(now, cfg, enabled, nextPoll, nextFeed, nextRelease, nextEnabledCheck, nextPrune)
+		wait := e.nextWake(now, cfg, enabled, nextPoll, nextFeed(cfg, feeds), nextRelease, nextEnabledCheck, nextPrune)
 		timer := time.NewTimer(wait)
 		select {
 		case <-e.stopCh:
@@ -679,7 +676,7 @@ func (e *Engine) nextWake(now time.Time, cfg config.Config, enabled bool, nextPo
 			wakeAt = candidate
 		}
 	}
-	if enabled && cfg.CodexResetUpdates.Enabled && nextFeed.Before(wakeAt) {
+	if enabled && !nextFeed.IsZero() && nextFeed.Before(wakeAt) {
 		wakeAt = nextFeed
 	}
 	if enabled && releaseAutoCheck && release.Comparable(e.version) && nextRelease.Before(wakeAt) {

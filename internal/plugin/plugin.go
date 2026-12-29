@@ -206,6 +206,7 @@ func (p *Plugin) registration() registration {
 				field("reset", pluginapi.ConfigFieldTypeObject, "周用量窗口耗尽时使用 reset credit 自动重置 / Automatic reset with a reset credit when the weekly window is exhausted"),
 				field("providers", pluginapi.ConfigFieldTypeObject, providersDescription()),
 				field("codex_reset_updates", pluginapi.ConfigFieldTypeObject, "转发 Did Codex Reset 的重置信号 / Forward Did Codex Reset signals"),
+				field("agy_reset_updates", pluginapi.ConfigFieldTypeObject, "转发 Agy Reset 的重置信号 / Forward Agy Reset signals"),
 				field("history_retention_days", pluginapi.ConfigFieldTypeInteger, "额度历史保留天数 / Days of quota history to keep"),
 				field("data_dir", pluginapi.ConfigFieldTypeString, "状态和历史目录，默认 plugins/data/phoenix / State and history directory, default plugins/data/phoenix"),
 			},

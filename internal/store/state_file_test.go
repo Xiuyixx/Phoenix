@@ -110,3 +110,25 @@ func TestStateFileSaveRandomTemp(t *testing.T) {
 		t.Fatalf("got=%+v fresh=%v err=%v", got, fresh, err)
 	}
 }
+
+// A state.json written before Agy Reset forwarding existed has no
+// agy_reset_updates: it loads with the Did Codex Reset records kept and no
+// Agy Reset state, so nothing already sent is sent again.
+func TestStateFileLoadWithoutAgyReset(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	raw := `{"version":1,"groups":{},"scheduler":{},"codex_reset_updates":{"initialized":true,"seen_keys":["id:1"],"sent_events":[{"key":"event:global|2026-12-26T08:00:00Z|unknown|","announced_at":1798000000,"content":"Expected: 12/26 08:00\nConfidence: 90%\nPlans: unknown"}],"last_check_epoch":1798000000}}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, fresh, err := (&StateFile{Path: path}).Load()
+	if err != nil || fresh || state == nil {
+		t.Fatalf("state=%v fresh=%v err=%v", state, fresh, err)
+	}
+	if state.AgyReset != nil {
+		t.Fatalf("agy state = %+v, want nil", state.AgyReset)
+	}
+	if state.CodexReset == nil || !state.CodexReset.Initialized || len(state.CodexReset.SeenKeys) != 1 || len(state.CodexReset.SentEvents) != 1 {
+		t.Fatalf("codex state = %+v", state.CodexReset)
+	}
+}

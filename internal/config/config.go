@@ -75,8 +75,8 @@ type AlertsConfig struct {
 	Thresholds []int `yaml:"thresholds" json:"thresholds"`
 }
 
-// CodexResetUpdates controls forwarding of Did Codex Reset signals.
-type CodexResetUpdates struct {
+// ResetUpdates controls forwarding of the reset signals of one site.
+type ResetUpdates struct {
 	Enabled              bool `yaml:"enabled" json:"enabled"`
 	PollSeconds          int  `yaml:"poll_seconds" json:"poll_seconds"`
 	NotifyCurrentPending bool `yaml:"notify_current_pending" json:"notify_current_pending"`
@@ -314,10 +314,12 @@ type Config struct {
 	MCPKey     string `yaml:"mcp_key" json:"mcp_key,omitempty"`
 	MCPKeySet  bool   `yaml:"-" json:"mcp_key_set"`
 
-	Ignition          Ignition            `yaml:"ignition" json:"ignition"`
-	Providers         map[string]Provider `yaml:"providers" json:"providers"`
-	CodexResetUpdates CodexResetUpdates   `yaml:"codex_reset_updates" json:"codex_reset_updates"`
-	Reset             ResetConfig         `yaml:"reset" json:"reset"`
+	Ignition  Ignition            `yaml:"ignition" json:"ignition"`
+	Providers map[string]Provider `yaml:"providers" json:"providers"`
+	// CodexResetUpdates forwards Did Codex Reset, AgyResetUpdates Agy Reset.
+	CodexResetUpdates ResetUpdates `yaml:"codex_reset_updates" json:"codex_reset_updates"`
+	AgyResetUpdates   ResetUpdates `yaml:"agy_reset_updates" json:"agy_reset_updates"`
+	Reset             ResetConfig  `yaml:"reset" json:"reset"`
 
 	HistoryRetentionDays int    `yaml:"history_retention_days" json:"history_retention_days"`
 	DataDir              string `yaml:"data_dir" json:"data_dir"`
@@ -406,7 +408,12 @@ func Default() Config {
 			PostSuccessHoldSeconds:   60,
 		},
 		Providers: defaults,
-		CodexResetUpdates: CodexResetUpdates{
+		CodexResetUpdates: ResetUpdates{
+			Enabled:              false,
+			PollSeconds:          300,
+			NotifyCurrentPending: true,
+		},
+		AgyResetUpdates: ResetUpdates{
 			Enabled:              false,
 			PollSeconds:          300,
 			NotifyCurrentPending: true,
@@ -644,6 +651,7 @@ func (c *Config) normalize() {
 	c.Ignition.FailureBackoffMultiplier = clamp(c.Ignition.FailureBackoffMultiplier, 1, 10)
 	c.Ignition.PostSuccessHoldSeconds = clamp(c.Ignition.PostSuccessHoldSeconds, 15, MaxIgnitionWaitSeconds)
 	c.CodexResetUpdates.PollSeconds = clamp(c.CodexResetUpdates.PollSeconds, 300, 0)
+	c.AgyResetUpdates.PollSeconds = clamp(c.AgyResetUpdates.PollSeconds, 300, 0)
 	if c.Reset.MinimumResetSeconds < 0 {
 		c.Reset.MinimumResetSeconds = 0
 	}

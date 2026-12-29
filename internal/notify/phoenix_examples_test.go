@@ -264,7 +264,7 @@ func TestNotificationExamples(t *testing.T) {
 		"scope":       map[string]any{"plans": []any{"all"}},
 		"announcedAt": now.Add(-time.Hour).Format(time.RFC3339),
 	}
-	msg := ResetMessage(rec, time.Local, LangZH)
+	msg := ResetMessage(DidCodexReset, rec, time.Local, LangZH)
 	if msg.Title != "✅ Codex 全局重置已完成" {
 		t.Errorf("Did Codex Reset title = %q", msg.Title)
 	}

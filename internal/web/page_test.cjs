@@ -778,7 +778,7 @@ function eventContext(globals = {}) {
     },
     ...globals,
   });
-  vm.runInContext(["EVENT_TYPES", "NOTIFY_TRIGGERS", "NOTIFY_LAG", "PAUSE_PAIR", "ERROR_CHARS"].map(pageVar).join("\n"), ctx);
+  vm.runInContext(["EVENT_TYPES", "NOTIFY_TRIGGERS", "RESET_SITES", "NOTIFY_LAG", "PAUSE_PAIR", "ERROR_CHARS"].map(pageVar).join("\n"), ctx);
   return ctx;
 }
 
@@ -864,6 +864,8 @@ test("older notifications are told by their titles", () => {
   assert.equal(kind("⏰ GPT · 5h 重置提醒"), "reminder");
   // Codex reset signals also start with ✅ but report no reset of an account.
   assert.equal(kind("✅ Codex 全局重置已完成"), "codex_reset");
+  assert.equal(kind("✅ Antigravity 全局重置已完成"), "agy_reset");
+  assert.equal(kind("✅ Antigravity · Gemini 已恢复"), "recovery");
   assert.equal(kind("🕯️ Phoenix 测试通知"), "");
   // Failed notifications recorded without params.
   assert.equal(ctx.notifyKind({ kind: "notify_failed", detail: "✅ GPT · 7d 已恢复：timeout" }), "recovery");
@@ -1132,6 +1134,24 @@ test("Did Codex Reset notifications join the event recorded after them", () => {
   const view = ctx.eventView(built.rows[1].event, built.rows[1].notifyKind);
   assert.equal(view.label, "Did Codex Reset");
   assert.equal(view.detail, "✅ Codex 全局重置已完成");
+});
+
+test("Agy Reset notifications join their own event, not one of Did Codex Reset", () => {
+  const ctx = eventContext();
+  const signal = (kind, label, at) => event(kind, at, { label, params: { count: "1" } });
+  const push = (kind, title, at) => event("notify", at, { params: { title, notify_kind: kind } });
+  const codex = push("codex_reset", "✅ Codex 全局重置已完成", 9);
+  const agy = push("agy_reset", "✅ Antigravity 全局重置已完成", 10);
+  let built = ctx.eventRows([signal("agy_reset", "Agy Reset", 12), signal("codex_reset", "Did Codex Reset", 11), agy, codex], false);
+  assert.deepEqual(built.rows.map((r) => [r.event.kind, r.pushes.length]).map(String), ["agy_reset,1", "codex_reset,1"]);
+  // Without an event of its own site the notification stays a row, under
+  // the site's label.
+  built = ctx.eventRows([signal("codex_reset", "Did Codex Reset", 11), agy], false);
+  assert.equal(built.rows.length, 2);
+  const row = built.rows.find((r) => r.event.kind === "notify");
+  const view = ctx.eventView(row.event, row.notifyKind);
+  assert.equal(view.label, "Agy Reset");
+  assert.equal(view.detail, "✅ Antigravity 全局重置已完成");
 });
 
 test("older failure events without params hide their whole detail when masked", () => {
@@ -1725,4 +1745,12 @@ test("timetable ignition slots run every 5 hours from start to end", () => {
   // An end not after the start is on the next day.
   assert.deepEqual([...ctx.ignitionSlots({ start_hour: 22, end_hour: 7 })], [22, 3]);
   assert.deepEqual([...ctx.ignitionSlots({ start_hour: 7, end_hour: 7 })], [7, 12, 17, 22, 3]);
+});
+
+test("a target that skips ignition times for its used-up 5-hour quota says so before its failures", () => {
+  const ctx = context(["targetStatus"], { translate: (key, value) => value === undefined ? key : key + ": " + value,
+    parseTime: (v) => (v ? new Date(v) : null), fmtDateTime: (d) => d.toISOString() });
+  assert.deepEqual(plain(ctx.targetStatus({ blocked_window: "5h", blocked_until: "2026-12-01T05:30:00Z", next_due: "2026-12-01T09:00:00Z",
+    consecutive_failures: 1, circuit_until: "2026-12-01T09:00:00Z" })),
+  { kind: "muted", text: "blocked_5h", title: "blocked_until: 2026-12-01T05:30:00.000Z" });
 });

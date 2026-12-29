@@ -8,7 +8,9 @@
 // start_hour to end_hour, whether the window runs then or not: a request
 // into a running window leaves its reset as it is, and one after the reset
 // starts a new window, so that the windows of all accounts start at the
-// same times of day.
+// same times of day. A target whose 5-hour quota is used up is the
+// exception: it skips the slots before its reset, whose requests would be
+// rejected.
 package ignite
 
 import (
@@ -266,6 +268,19 @@ func (s Schedule) HeldUntil(ts *store.TargetState, now time.Time) time.Time {
 	return held
 }
 
+// UsedUntil returns when a target whose used-up 5-hour window resets at
+// usedUp can be ignited again, grace_seconds after the reset, or the zero
+// time when that has passed or usedUp is zero.
+func (s Schedule) UsedUntil(usedUp, now time.Time) time.Time {
+	if usedUp.IsZero() {
+		return time.Time{}
+	}
+	if until := usedUp.Add(time.Duration(s.Cfg.GraceSeconds) * time.Second); until.After(now) {
+		return until
+	}
+	return time.Time{}
+}
+
 // RetryEnd returns when the retry delay or the open circuit of ts ends. In
 // timetable mode it is not after the first slot after the failure
 // (LastFailureEpoch): no failure holds a target past the next slot, which
@@ -300,7 +315,8 @@ func retryAt(ts *store.TargetState, now time.Time) time.Time {
 	return time.Time{}
 }
 
-// DueAt returns when the target should be ignited next. reset is the current
+// DueAt returns when the target should be ignited next, with quota left in
+// its 5-hour window (Plan takes a used-up one). reset is the current
 // 5-hour reset time, or zero when unknown. In timetable mode it is the
 // first slot that has not ended, has no success of the target yet and is
 // not closed to it, however its window stands; a slot that passed without
@@ -320,7 +336,7 @@ func retryAt(ts *store.TargetState, now time.Time) time.Time {
 // for any valid setting.
 func (s Schedule) DueAt(ts *store.TargetState, reset, now time.Time) time.Time {
 	if s.Timetable() {
-		due, _ := s.dueTimetable(ts, reset, now)
+		due, _ := s.dueTimetable(ts, reset, s.HeldUntil(ts, now), now)
 		return due
 	}
 	localNow, start, end := s.bounds(now)
@@ -369,15 +385,30 @@ func (s Schedule) DueAt(ts *store.TargetState, reset, now time.Time) time.Time {
 // earlier: a reading that drops the reset the plan waited for does not
 // pull the request before that reset plus grace_seconds. In reset mode
 // Plan is DueAt and changes nothing.
-func (s Schedule) Plan(ts *store.TargetState, reset, now time.Time) (time.Time, bool) {
+//
+// usedUp is the reset of a used-up 5-hour window, zero while quota is
+// left: in timetable mode it holds the target until UsedUntil as a retry
+// does (HeldUntil), so a slot whose sendBy it passes is skipped. A slot
+// skipped so whose tolerance the reset falls in is closed from
+// SlotTolerance before the reset: the reading after the reset shows the
+// quota back before grace_seconds are over. A quota that comes back
+// earlier leaves the slot open.
+func (s Schedule) Plan(ts *store.TargetState, reset, usedUp, now time.Time) (time.Time, bool) {
 	if !s.Timetable() {
 		return s.DueAt(ts, reset, now), false
 	}
-	closed := s.closeHeldSlot(ts, now)
+	hold := s.HeldUntil(ts, now)
+	closed := s.closeHeldSlot(ts, hold, hold, now)
 	if s.closeFailedSlot(ts, now) {
 		closed = true
 	}
-	due, at := s.dueTimetable(ts, reset, now)
+	if used := s.UsedUntil(usedUp, now); used.After(hold) {
+		hold = used
+		if usedUp.Sub(now) <= SlotTolerance && s.closeHeldSlot(ts, used, usedUp, now) {
+			closed = true
+		}
+	}
+	due, at := s.dueTimetable(ts, reset, hold, now)
 	if due.IsZero() || !due.After(now) {
 		return due, closed
 	}
@@ -389,19 +420,27 @@ func (s Schedule) Plan(ts *store.TargetState, reset, now time.Time) (time.Time, 
 	return due, true
 }
 
-// closeHeldSlot records in ClosedSlotEpoch the slot a hold (HeldUntil)
-// skips although it ends within the slot's tolerance, after sendBy: once
-// the hold is over, nothing else would tell that the slot was given up,
-// and a wake at, say, 12:09:31 after a retry planned for 12:09:30 would
-// send within the 12:00 slot after all. It reports whether ts changed.
-func (s Schedule) closeHeldSlot(ts *store.TargetState, now time.Time) bool {
+// closeRetrySlot is closeHeldSlot for HeldUntil.
+func (s Schedule) closeRetrySlot(ts *store.TargetState, now time.Time) bool {
 	hold := s.HeldUntil(ts, now)
+	return s.closeHeldSlot(ts, hold, hold, now)
+}
+
+// closeHeldSlot records in ClosedSlotEpoch the slot a hold (HeldUntil or
+// UsedUntil, zero for none) skips, as it ends after sendBy, although it
+// can be gone within the slot's tolerance, from gone on: the end of a
+// retry, or the reset of a used-up window, whose next reading shows quota
+// again. Once the hold is gone, nothing else would tell that the slot was
+// given up, and a wake at, say, 12:09:31 after a retry planned for
+// 12:09:30 would send within the 12:00 slot after all. It reports whether
+// ts changed.
+func (s Schedule) closeHeldSlot(ts *store.TargetState, hold, gone, now time.Time) bool {
 	if hold.IsZero() {
 		return false
 	}
 	last := epochTime(ts.LastSuccessEpoch)
 	for _, sl := range s.slotsAround(now, hold) {
-		if sl.close.Before(now) || !last.Before(sl.at) || !hold.After(sl.sendBy) || hold.After(sl.close) {
+		if sl.close.Before(now) || !last.Before(sl.at) || !hold.After(sl.sendBy) || gone.After(sl.close) {
 			continue
 		}
 		if value := float64(sl.at.Unix()); ts.ClosedSlotEpoch != value {
@@ -443,10 +482,10 @@ func (s Schedule) closeFailedSlot(ts *store.TargetState, now time.Time) bool {
 	return false
 }
 
-// dueTimetable is DueAt in timetable mode, with the slot it falls in.
-func (s Schedule) dueTimetable(ts *store.TargetState, reset, now time.Time) (time.Time, time.Time) {
+// dueTimetable is DueAt in timetable mode, with the slot it falls in, for
+// a target held until hold, zero for none.
+func (s Schedule) dueTimetable(ts *store.TargetState, reset, hold, now time.Time) (time.Time, time.Time) {
 	last := epochTime(ts.LastSuccessEpoch)
-	hold := s.HeldUntil(ts, now)
 	grace := time.Duration(s.Cfg.GraceSeconds) * time.Second
 	var lastEnd time.Time
 	if !last.IsZero() {
@@ -756,7 +795,7 @@ func (s Schedule) recordFailureTimetable(ts *store.TargetState, now time.Time, e
 		ts.LastError = truncate(errorText(err), 500)
 		ts.LastFailureEpoch = epoch(now)
 		delay, ts.RetryAtEpoch = capRetry(delay)
-		s.closeHeldSlot(ts, now)
+		s.closeRetrySlot(ts, now)
 		return FailureOutcome{RetryIn: delay, Cooldown: true, NextSlot: s.retryRunsNextSlot(now, epochTime(ts.RetryAtEpoch), capped)}
 	}
 	if IsOverload(err) {
@@ -764,7 +803,7 @@ func (s Schedule) recordFailureTimetable(ts *store.TargetState, now time.Time, e
 		ts.LastError = truncate(errorText(err), 500)
 		ts.LastFailureEpoch = epoch(now)
 		delay, ts.RetryAtEpoch = capRetry(delay)
-		s.closeHeldSlot(ts, now)
+		s.closeRetrySlot(ts, now)
 		return FailureOutcome{RetryIn: delay, NextSlot: s.retryRunsNextSlot(now, epochTime(ts.RetryAtEpoch), capped)}
 	}
 	ts.ConsecutiveFailures++
@@ -786,7 +825,7 @@ func (s Schedule) recordFailureTimetable(ts *store.TargetState, now time.Time, e
 		delay *= time.Duration(s.Cfg.FailureBackoffMultiplier)
 	}
 	delay, ts.RetryAtEpoch = capRetry(delay)
-	s.closeHeldSlot(ts, now)
+	s.closeRetrySlot(ts, now)
 	return FailureOutcome{RetryIn: delay, NextSlot: s.retryRunsNextSlot(now, epochTime(ts.RetryAtEpoch), capped)}
 }
 

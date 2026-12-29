@@ -150,13 +150,15 @@ type SentEvent struct {
 	Key string `json:"key"`
 	// AnnouncedAt is the announcedAt of the sent post, in Unix seconds.
 	AnnouncedAt int64 `json:"announced_at,omitempty"`
-	// Content is the notification body in UTC and English, used to tell
-	// whether a later post changes anything.
+	// Content is the notification body in UTC and English without the plans
+	// and models, which Key holds, used to tell whether a later post changes
+	// anything.
 	Content string `json:"content"`
 }
 
-// CodexResetState deduplicates Did Codex Reset records.
-type CodexResetState struct {
+// ResetFeedState deduplicates the records of one site that publishes reset
+// signals.
+type ResetFeedState struct {
 	Initialized bool     `json:"initialized,omitempty"`
 	SeenKeys    []string `json:"seen_keys,omitempty"`
 	// SentEvents lists the scheduled resets already notified, newest first.
@@ -166,10 +168,12 @@ type CodexResetState struct {
 
 // State is the content of state.json.
 type State struct {
-	Version    int                     `json:"version"`
-	Groups     map[string]*GroupState  `json:"groups"`
-	Scheduler  map[string]*TargetState `json:"scheduler"`
-	CodexReset *CodexResetState        `json:"codex_reset_updates,omitempty"`
+	Version   int                     `json:"version"`
+	Groups    map[string]*GroupState  `json:"groups"`
+	Scheduler map[string]*TargetState `json:"scheduler"`
+	// CodexReset is of Did Codex Reset, AgyReset of Agy Reset.
+	CodexReset *ResetFeedState `json:"codex_reset_updates,omitempty"`
+	AgyReset   *ResetFeedState `json:"agy_reset_updates,omitempty"`
 	// CooldownNotices maps an auth index to the end of the stale CPA
 	// cooldown that was already notified, in Unix seconds.
 	CooldownNotices map[string]int64 `json:"cooldown_notices,omitempty"`

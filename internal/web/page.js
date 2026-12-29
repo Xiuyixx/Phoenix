@@ -160,7 +160,7 @@
       ignition_mode: "点火方式", ignition_mode_reset: "按重置时间", ignition_mode_timetable: "固定时刻表",
       ignition_mode_reset_title: "在每日时段内按 5 小时窗口的重置时间点火",
       ignition_mode_timetable_title: "每天在固定时刻各点一次，不管窗口是否在计时；错过不补点",
-      ignition_mode_hint: "按重置时间：在每日开始—结束（加宽限）时段内，窗口重置后点火。固定时刻表：由开始时刻起每 5 小时一个时刻、不超过结束时刻（结束不晚于开始时指第二天），到点不管窗口是否在计时都点一次，错过 10 分钟不补点；时刻表模式不使用结束后宽限。",
+      ignition_mode_hint: "按重置时间：在每日开始—结束（加宽限）时段内，窗口重置后点火。固定时刻表：由开始时刻起每 5 小时一个时刻、不超过结束时刻（结束不晚于开始时指第二天），到点不管窗口是否在计时都点一次，5 小时额度已用完时跳过重置之前的时刻，错过 10 分钟不补点；时刻表模式不使用结束后宽限。",
       ignition_slots: "时刻表模式的点火时刻：{0}（{1}）",
       start_hour: "每日开始（时）", end_hour: "每日结束（时）", end_grace: "结束后宽限（分钟）",
       grace: "重置后延迟（秒）", failure_retry: "失败重试间隔（秒）", max_transient: "临时错误上限（次）",
@@ -168,7 +168,8 @@
       monitor_service: "监控 {0}", ignite_service: "点火 {0}", model_auto: "自动：{0}",
       ignite_groups: "{0} 点火额度组", no_ignition: "不支持点火", list_or: " 或 ",
       codex_reset_enabled: "转发 Did Codex Reset 发布的 Codex 重置信号",
-      codex_reset_pending: "首次开启时推送当前待生效的排期",
+      agy_reset_enabled: "转发 Agy Reset 发布的 Antigravity 重置信号",
+      reset_pending: "首次开启时推送当前待生效的排期",
       chart_prefs: "额度图表", remember_chart_filters: "记住额度窗口、时间范围和排序",
       remember_chart_filters_hint: "在当前浏览器中记住“额度变化”上次选择的额度窗口、时间范围和排序；关闭后每次打开页面都使用默认选择。",
       remember_chart_expanded: "记住展开的分组",
@@ -204,7 +205,7 @@
       blocked_until: "{0} 重置后恢复点火", blocked_wait: "额度恢复后恢复点火",
       paused_until: "暂停至 {0}", failures: "失败 {0} 次", last_failed: "上次点火失败", rolling: "窗口未开始", normal: "正常",
       ignition_note: "每天 {0}:00 开始，之后在每次重置后 {1} 秒点火，最晚到 {2}。",
-      ignition_note_timetable: "每天 {0} 各点火一次（时刻后 {1} 秒；窗口在时刻后 9 分钟内重置时在重置后延迟），不管窗口是否在计时，错过 10 分钟不补点。",
+      ignition_note_timetable: "每天 {0} 各点火一次（时刻后 {1} 秒；窗口在时刻后 9 分钟内重置时在重置后延迟），不管窗口是否在计时；5 小时额度已用完时，跳过重置之前的时刻。错过 10 分钟不补点。",
       no_targets: "没有启用点火的额度组。",
       ignite_now: "立即点火",
       ignite_confirm: "立即向 {0} 发送一次点火请求？这会开始一个新的 5 小时窗口。",
@@ -222,7 +223,7 @@
       reset_hint: "每周窗口用尽且账号持有 reset credit 时，自动消耗一张重置限额并清除 CPA 本地冷却。",
       notify_errors: "账号错误时推送",
       ev_ignite: "点火成功", ev_ignite_manual: "手动点火", ev_ignite_failed: "点火失败", ev_ignite_paused: "点火暂停", ev_model_refused: "模型被拒",
-      ev_cooldown_stale: "冷却未解除", ev_plan_change: "套餐变化", ev_notify: "已推送", ev_notify_failed: "推送失败", ev_codex_reset: "重置信号", ev_error: "错误",
+      ev_cooldown_stale: "冷却未解除", ev_plan_change: "套餐变化", ev_notify: "已推送", ev_notify_failed: "推送失败", ev_codex_reset: "重置信号", ev_agy_reset: "重置信号", ev_error: "错误",
       ev_ignited: "{0} · 下次重置 {1}",
       ev_retry: "{0}后重试：{1}", ev_retry_cooldown: "CPA 冷却结束，{0}后重试：{1}", ev_retry_slot: "下一个点火时刻 {0} 重试：{1}",
       ev_seconds: "{0} 秒", ev_minutes: "{0} 分钟",
@@ -357,7 +358,7 @@
       ignition_mode: "Ignition mode", ignition_mode_reset: "At window reset", ignition_mode_timetable: "Fixed timetable",
       ignition_mode_reset_title: "Ignite after each 5-hour window resets, inside the daily window",
       ignition_mode_timetable_title: "Ignite once at fixed times of day, whether the window is running or not; missed times are not made up",
-      ignition_mode_hint: "At window reset: ignite after the window resets, inside the daily start-end window plus its grace. Fixed timetable: one time every 5 hours from the start hour, not after the end hour (an end not after the start is on the next day); each time ignites whether the window is running or not, and a time missed by 10 minutes is not made up. The grace after the end does not apply in timetable mode.",
+      ignition_mode_hint: "At window reset: ignite after the window resets, inside the daily start-end window plus its grace. Fixed timetable: one time every 5 hours from the start hour, not after the end hour (an end not after the start is on the next day); each time ignites whether the window is running or not, except that the times before a used-up 5-hour quota resets are skipped, and a time missed by 10 minutes is not made up. The grace after the end does not apply in timetable mode.",
       ignition_slots: "Timetable ignition times: {0} ({1})",
       start_hour: "Daily start (hour)", end_hour: "Daily end (hour)", end_grace: "Grace after end (min)",
       grace: "Delay after reset (s)", failure_retry: "Retry after failure (s)", max_transient: "Transient error limit",
@@ -365,7 +366,8 @@
       monitor_service: "Monitor {0}", ignite_service: "Ignite {0}", model_auto: "Auto: {0}",
       ignite_groups: "{0} ignition groups", no_ignition: "No ignition", list_or: " or ",
       codex_reset_enabled: "Forward Codex reset signals published by Did Codex Reset",
-      codex_reset_pending: "When first turned on, send the pending schedule",
+      agy_reset_enabled: "Forward Antigravity reset signals published by Agy Reset",
+      reset_pending: "When first turned on, send the pending schedule",
       chart_prefs: "Quota chart", remember_chart_filters: "Remember the window, range and order",
       remember_chart_filters_hint: "This browser remembers the quota window, time range and order last chosen in the quota history. When off, the page opens with the default choices.",
       remember_chart_expanded: "Remember expanded groups",
@@ -401,7 +403,7 @@
       blocked_until: "Ignition resumes after the reset at {0}", blocked_wait: "Ignition resumes when the quota recovers",
       paused_until: "Paused until {0}", failures: "{0} failures", last_failed: "Last ignition failed", rolling: "Window not started", normal: "Normal",
       ignition_note: "Starts at {0}:00 every day, then ignites {1} seconds after each reset, until {2}.",
-      ignition_note_timetable: "Ignites once a day at {0} ({1} seconds after each time; after the reset when the window resets within 9 minutes of it), whether the window is running or not. A time missed by 10 minutes is not made up.",
+      ignition_note_timetable: "Ignites once a day at {0} ({1} seconds after each time; after the reset when the window resets within 9 minutes of it), whether the window is running or not. While the 5-hour quota is used up, the times before its reset are skipped. A time missed by 10 minutes is not made up.",
       no_targets: "No quota group has ignition enabled.",
       ignite_now: "Ignite now",
       ignite_confirm: "Send an ignition request to {0} now? This starts a new 5-hour window.",
@@ -419,7 +421,7 @@
       reset_hint: "When the weekly window is exhausted and the account holds a reset credit, one credit is consumed and the CPA local cooldown is cleared.",
       notify_errors: "Notify on account errors",
       ev_ignite: "Ignited", ev_ignite_manual: "Manual ignition", ev_ignite_failed: "Ignition failed", ev_ignite_paused: "Ignition paused", ev_model_refused: "Model refused",
-      ev_cooldown_stale: "Cooldown not cleared", ev_plan_change: "Plan changed", ev_notify: "Notified", ev_notify_failed: "Notification failed", ev_codex_reset: "Reset signal", ev_error: "Error",
+      ev_cooldown_stale: "Cooldown not cleared", ev_plan_change: "Plan changed", ev_notify: "Notified", ev_notify_failed: "Notification failed", ev_codex_reset: "Reset signal", ev_agy_reset: "Reset signal", ev_error: "Error",
       ev_ignited: "{0} · next reset {1}",
       ev_retry: "Retrying in {0}: {1}", ev_retry_cooldown: "Retrying when the CPA cooldown ends, in {0}: {1}", ev_retry_slot: "Retrying at the next ignition time, {0}: {1}",
       ev_seconds: "{0} s", ev_minutes: "{0} min",
@@ -1525,7 +1527,7 @@
   // Badge style per event type; the label is ev_<kind> in the dictionary.
   var EVENT_TYPES = {
     ignite: "success", ignite_manual: "success", ignite_failed: "warning", ignite_paused: "failure", model_refused: "warning",
-    cooldown_stale: "warning", plan_change: "warning", notify: "muted", notify_failed: "warning", codex_reset: "muted", error: "failure",
+    cooldown_stale: "warning", plan_change: "warning", notify: "muted", notify_failed: "warning", codex_reset: "muted", agy_reset: "muted", error: "failure",
     reset: "success", exhausted: "warning", credential_invalid: "failure", credential_restored: "success"
   };
   var EVENTS_COLLAPSED = 12, EVENTS_MAX = 100;
@@ -1542,15 +1544,19 @@
   var NOTIFY_TRIGGERS = {
     recovery: ["reset"], circuit: ["ignite_paused"], cooldown: ["cooldown_stale"], plan: ["plan_change"],
     credential: ["credential_invalid"], suspended: ["credential_invalid"], rate_limited: ["credential_invalid"],
-    credential_ok: ["credential_restored"], codex_reset: ["codex_reset"]
+    credential_ok: ["credential_restored"], codex_reset: ["codex_reset"], agy_reset: ["agy_reset"]
   };
+  // The sites whose reset signals are forwarded, by the kind of their events
+  // and notifications, which concern no account.
+  var RESET_SITES = { codex_reset: "Did Codex Reset", agy_reset: "Agy Reset" };
   // How long, in seconds, a notification may follow its event, as [from,
   // to]. Notifications that failed are retried with later polls for up to
-  // an hour, so most kinds allow 70 minutes. Did Codex Reset records its
-  // event after sending, so its notifications come a little before it.
+  // an hour, so most kinds allow 70 minutes. Reset signals record their
+  // event after sending, so their notifications come a little before it.
   var NOTIFY_LAG = {
     recovery: [0, 4200], circuit: [0, 4200], cooldown: [0, 4200], plan: [0, 4200], credential: [0, 4200],
-    suspended: [0, 4200], rate_limited: [0, 4200], credential_ok: [0, 4200], codex_reset: [-300, 300]
+    suspended: [0, 4200], rate_limited: [0, 4200], credential_ok: [0, 4200], codex_reset: [-300, 300],
+    agy_reset: [-300, 300]
   };
   // An ignition pause this many seconds from a credential problem of the
   // same quota group is part of it and shares its row.
@@ -1620,6 +1626,7 @@
     var title = String(p.title || ev.detail || ev.message || "").replace(/^推送失败 /, "");
     var starts = function (prefix) { return title.indexOf(prefix) === 0; };
     if (/^(📅|✅) Codex /.test(title)) return "codex_reset";
+    if (/^(📅|✅) Antigravity (全局重置|重置卡|重置|global reset|reset card|reset)/.test(title)) return "agy_reset";
     if (starts("✅")) return "recovery";
     if (title.indexOf("点火已暂停") >= 0 || title.indexOf("ignition paused") >= 0) return "circuit";
     if (starts("🎫")) return "plan";
@@ -1676,9 +1683,9 @@
       var p = ev.params || {};
       var windows = row.notifyKind === "recovery" && p.windows ? p.windows.split(",").map(function (w) { return w.trim(); }) : null;
       var lag = NOTIFY_LAG[row.notifyKind];
-      // Did Codex Reset concerns no account: its events and notifications
+      // Reset signals concern no account: their events and notifications
       // have no quota group.
-      var global = row.notifyKind === "codex_reset";
+      var global = !!RESET_SITES[row.notifyKind];
       var hits = rows.filter(function (other) {
         var o = other.event, dt = row.t - other.t;
         if (triggers.indexOf(o.kind) < 0 || dt < lag[0] || dt > lag[1]) return false;
@@ -1793,7 +1800,7 @@
       case "notify": case "notify_failed":
         var kind = notifyKindOf || notifyKind(ev);
         if (ev.kind === "notify" && (kind === "quota" || kind === "reminder")) view.badge = translate("ev_notify_" + kind);
-        if (!view.label && kind === "codex_reset") view.label = "Did Codex Reset";
+        if (!view.label && RESET_SITES[kind]) view.label = RESET_SITES[kind];
         var title = notifyTitle(p.title, view.label);
         if (ev.kind === "notify") view.detail = title;
         else {
@@ -1807,7 +1814,7 @@
       case "plan_change":
         view.detail = p.from + " → " + p.to;
         break;
-      case "codex_reset":
+      case "codex_reset": case "agy_reset":
         view.detail = translate("ev_codex_sent", p.count);
         break;
       case "reset": case "exhausted":

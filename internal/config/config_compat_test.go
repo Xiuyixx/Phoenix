@@ -195,6 +195,9 @@ remember_chart_expanded: false
 	if cfg.CodexResetUpdates.Enabled || cfg.CodexResetUpdates.PollSeconds != 300 || !cfg.CodexResetUpdates.NotifyCurrentPending {
 		t.Errorf("codex_reset_updates = %+v", cfg.CodexResetUpdates)
 	}
+	if cfg.AgyResetUpdates.Enabled || cfg.AgyResetUpdates.PollSeconds != 300 || !cfg.AgyResetUpdates.NotifyCurrentPending {
+		t.Errorf("agy_reset_updates = %+v", cfg.AgyResetUpdates)
+	}
 	if !reflect.DeepEqual(cfg.AccountOrder, []string{"b.json", "a.json"}) {
 		t.Errorf("account_order = %v", cfg.AccountOrder)
 	}

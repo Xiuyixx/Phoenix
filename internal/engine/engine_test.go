@@ -950,9 +950,11 @@ func TestLoopSleepsWhenReleaseCheckIsOff(t *testing.T) {
 	cfg := e.config()
 	cfg.Ignition.Enabled = false
 	cfg.CodexResetUpdates.Enabled = false
+	cfg.AgyResetUpdates.Enabled = false
 	// nextRelease is stuck at the loop start; the next poll is 5 minutes
-	// out and the next enabled check 30 seconds out.
-	wait := e.nextWake(start, cfg, true, start.Add(5*time.Minute), start, start, start.Add(30*time.Second), start.Add(6*time.Hour))
+	// out and the next enabled check 30 seconds out. No reset feed is on,
+	// so nextFeed is zero.
+	wait := e.nextWake(start, cfg, true, start.Add(5*time.Minute), time.Time{}, start, start.Add(30*time.Second), start.Add(6*time.Hour))
 	if wait <= 0 {
 		t.Fatalf("loop must sleep with the release check off, got wait %v", wait)
 	}
@@ -962,7 +964,7 @@ func TestLoopSleepsWhenReleaseCheckIsOff(t *testing.T) {
 	// With the check on, a due nextRelease does wake the loop at once.
 	releaseAutoCheck = true
 	t.Cleanup(func() { releaseAutoCheck = false })
-	wait = e.nextWake(start, cfg, true, start.Add(5*time.Minute), start, start, start.Add(30*time.Second), start.Add(6*time.Hour))
+	wait = e.nextWake(start, cfg, true, start.Add(5*time.Minute), time.Time{}, start, start.Add(30*time.Second), start.Add(6*time.Hour))
 	if wait != 0 {
 		t.Fatalf("loop must wake at once for a due release check, got wait %v", wait)
 	}

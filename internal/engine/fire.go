@@ -21,6 +21,20 @@ import (
 // maxCandidates limits how many models one ignition tries.
 const maxCandidates = 6
 
+// usedUpReset returns the reset of the 5-hour window of g when it is used
+// up, zero otherwise. Until then every request is rejected, so automatic
+// timetable ignition skips the slots before it (ignite.Schedule.Plan) and
+// sends nothing (execute). A used-up window whose reset is unknown, or
+// further ahead than a 5-hour window can reset, holds nothing back:
+// nothing tells when its quota returns.
+func usedUpReset(g GroupView, now time.Time) time.Time {
+	w, ok := g.fiveHour()
+	if !ok || w.Remaining > notify.ExhaustedRemaining || w.Reset.After(now.Add(quota.FiveHours+ignite.SlotTolerance)) {
+		return time.Time{}
+	}
+	return w.Reset
+}
+
 // TargetView is the ignition status of one quota group.
 type TargetView struct {
 	Key                 string    `json:"key"`
@@ -38,18 +52,23 @@ type TargetView struct {
 	CircuitUntil        time.Time `json:"circuit_until,omitempty"`
 	CircuitReason       string    `json:"circuit_reason,omitempty"`
 	// BlockedWindow names a used-up window that holds ignition back, and
-	// BlockedUntil is its reset, zero when unknown.
+	// BlockedUntil is its reset, zero when unknown. NextDue is zero then,
+	// but for the 5-hour window, named only when it makes the target skip
+	// a slot in timetable mode: NextDue is the slot after its reset.
 	BlockedWindow string    `json:"blocked_window,omitempty"`
 	BlockedUntil  time.Time `json:"blocked_until,omitempty"`
 }
 
 type target struct {
-	group  GroupView
-	cred   *Cred
-	reset  time.Time
+	group GroupView
+	cred  *Cred
+	reset time.Time
+	// usedUp is usedUpReset of the group when the target was collected.
+	usedUp time.Time
 	source string
 	// slotGuard is set for an automatic timetable ignition: its requests
-	// go out only within the slot's tolerance (ignite.Schedule.InSlot).
+	// go out only within the slot's tolerance (ignite.Schedule.InSlot)
+	// and while the 5-hour quota is not used up past the slot.
 	// Manual ignition and the ignition after an automatic reset carry no
 	// guard and run at any time.
 	slotGuard bool
@@ -60,6 +79,12 @@ type target struct {
 // or a refused candidate took the rest of the slot. Nothing more is sent
 // for that slot; it is not a failure.
 var errSlotClosed = errors.New("已过这个点火时刻的 10 分钟容差，等下一个点火时刻")
+
+// errQuotaUsedUp means an automatic timetable ignition reached the point
+// of sending with the 5-hour quota used up past this slot, as when the
+// reading that showed it arrived after the target was chosen. Nothing is
+// sent for that slot; it is not a failure.
+var errQuotaUsedUp = errors.New("5 小时额度已用完，未发送点火请求")
 
 // groupIgnitable reports whether ignition is enabled for the group.
 func groupIgnitable(cfg config.Config, provider, sourceLabel string) bool {
@@ -99,7 +124,7 @@ func (e *Engine) collectTargets(cfg config.Config) []target {
 		}
 		snapshot := *group
 		snapshot.Windows = append([]WindowView(nil), group.Windows...)
-		out = append(out, target{group: snapshot, cred: cred, reset: w.Reset, source: string(w.Source)})
+		out = append(out, target{group: snapshot, cred: cred, reset: w.Reset, usedUp: usedUpReset(snapshot, e.now()), source: string(w.Source)})
 	}
 	sortTargets(out)
 	return out
@@ -135,7 +160,7 @@ func (e *Engine) nextDue(cfg config.Config) time.Time {
 		if e.credentialBlocked(t.cred.AuthIndex) {
 			continue
 		}
-		due, changed := schedule.Plan(e.state.Target(t.group.Key), t.reset, now)
+		due, changed := schedule.Plan(e.state.Target(t.group.Key), t.reset, t.usedUp, now)
 		if changed {
 			// nextDue runs after the round's saveState, in nextWake.
 			e.dirty = true
@@ -187,11 +212,21 @@ func (e *Engine) refreshTargets(cfg config.Config) {
 			view.BlockedWindow = quota.ShortLabel(w.Label)
 			view.BlockedUntil = w.Reset
 		} else if cfg.Ignition.Enabled && !e.credentialBlocked(t.cred.AuthIndex) {
-			due, changed := schedule.Plan(ts, t.reset, now)
+			due, changed := schedule.Plan(ts, t.reset, t.usedUp, now)
 			if changed {
 				e.dirty = true
 			}
 			view.NextDue = due
+			if schedule.Timetable() {
+				// The slot skipped may be closed already
+				// (ClosedSlotEpoch), which must not hide why.
+				open := *ts
+				open.ClosedSlotEpoch = 0
+				if !schedule.UsedUntil(t.usedUp, now).IsZero() && view.NextDue.After(schedule.DueAt(&open, t.reset, now)) {
+					view.BlockedWindow = "5h"
+					view.BlockedUntil = t.usedUp
+				}
+			}
 		}
 		views = append(views, view)
 	}
@@ -225,8 +260,10 @@ func (e *Engine) performDue(ctx context.Context, cfg config.Config) bool {
 			t = live
 		}
 		now := e.now()
-		// A used-up window, such as the 7-day quota, rejects every request
-		// until it resets; scheduled ignition skips the target until then.
+		// A used-up window other than the 5-hour one, such as the 7-day
+		// quota, rejects every request until it resets; scheduled
+		// ignition skips the target until then. A used-up 5-hour window
+		// skips the timetable slots before its reset through Plan below.
 		if _, blocked := exhaustedWindow(t.group, now); blocked {
 			continue
 		}
@@ -235,7 +272,7 @@ func (e *Engine) performDue(ctx context.Context, cfg config.Config) bool {
 		if e.credentialBlocked(t.cred.AuthIndex) {
 			continue
 		}
-		due, changed := schedule.Plan(e.state.Target(t.group.Key), t.reset, now)
+		due, changed := schedule.Plan(e.state.Target(t.group.Key), t.reset, t.usedUp, now)
 		if changed {
 			e.dirty = true
 		}
@@ -295,7 +332,7 @@ func (e *Engine) igniteTarget(ctx context.Context, cfg config.Config, t target, 
 		err = e.confirm(ctx, cfg, t, start, resp, manual)
 	}
 	now := e.now()
-	if err != nil && !manual && errors.Is(err, errSlotClosed) {
+	if err != nil && !manual && (errors.Is(err, errSlotClosed) || errors.Is(err, errQuotaUsedUp)) {
 		e.logf("info", "%s %v", t.group.Label, err)
 		return err
 	}
@@ -463,8 +500,21 @@ func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (stri
 	var lastErr, refusedErr error
 	refused := ""
 	for i, model := range candidates {
-		if t.slotGuard && !e.schedule(cfg).InSlot(e.now()) {
-			return "", empty, time.Time{}, errSlotClosed
+		if t.slotGuard {
+			schedule := e.schedule(cfg)
+			now := e.now()
+			if !schedule.InSlot(now) {
+				return "", empty, time.Time{}, errSlotClosed
+			}
+			// A reading applied after the target was chosen, as while
+			// the model list is read or a candidate is refused, may
+			// show the 5-hour quota used up past this slot; the
+			// request would be rejected, so it is not sent. Manual
+			// ignition and reset mode carry no slot guard.
+			if group, ok := e.group(t.group.Key); ok &&
+				!schedule.UsedUntil(usedUpReset(group, now), now).IsZero() {
+				return "", empty, time.Time{}, errQuotaUsedUp
+			}
 		}
 		if ctx.Err() != nil || e.stopping() {
 			return model, empty, time.Time{}, context.Canceled

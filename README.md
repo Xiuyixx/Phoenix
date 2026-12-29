@@ -6,7 +6,7 @@
 
 Phoenix 是一个面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的原生插件，围绕 Codex、Claude 与 Antigravity 订阅凭证提供额度状态、账号错误通知、自动点火、自动重置以及管理页面操作入口。Kimi 与 Grok 在服务列表中标记为不支持，不参与轮询与点火。
 
-当前版本：`0.1.20`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
+当前版本：`0.1.21`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
 
 ## 目录
 
@@ -48,12 +48,12 @@ uname -m
 - `x86_64` → `amd64`。
 - `aarch64` 或 `arm64` → `arm64`。
 
-打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.20`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
+打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.21`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
 
 Linux amd64 示例：
 
 ```bash
-VERSION=0.1.20
+VERSION=0.1.21
 mkdir -p /tmp/phoenix-$VERSION
 cd /tmp/phoenix-$VERSION
 curl -fL -o phoenix.zip "https://github.com/Xiuyixx/Phoenix/releases/download/v$VERSION/phoenix_${VERSION}_linux_amd64.zip"
@@ -71,7 +71,7 @@ unzip -o phoenix.zip
 Windows 使用 PowerShell 校验：
 
 ```powershell
-$version = "0.1.20"
+$version = "0.1.21"
 $file = "phoenix_${version}_windows_amd64.zip"
 (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
 Get-Content "${file}.sha256"
@@ -189,13 +189,13 @@ Phoenix 通过主动轮询（默认每 300 秒）与被动接收 CPA 的 usage �
 
 Bot Token 只用于调用 Telegram Bot API，不写入 Git 仓库。管理接口返回的配置中 Bot Token 一律脱敏（只返回是否已设置），页面留空表示不修改。Bot Token 为空时该渠道不启用；Token 已填但未填接收 ID 时，设置页会报“Telegram 设置无效”，通知横幅中显示原因。
 
-Bark 填推送地址（到 device key 为止），webhook 支持自定义方法、请求头、请求体与成功条件。Did Codex Reset 信号默认关闭；开启后按 `codex_reset_updates.poll_seconds`（默认 300 秒）轮询 https://didcodexreset.com/openapi/v1/records，去重后经已配置的通知渠道（含 Telegram）转发；发送失败的记录仍标记为已见，不再每轮重复播报。
+Bark 填推送地址（到 device key 为止），webhook 支持自定义方法、请求头、请求体与成功条件。Did Codex Reset 与 Agy Reset 信号默认关闭；开启后分别按 `codex_reset_updates.poll_seconds`、`agy_reset_updates.poll_seconds`（默认 300 秒）轮询 https://didcodexreset.com/openapi/v1/records 与 https://agyreset.com/openapi/v1/records，两者的开关、查询时间和去重状态各自独立，同时到点时并行读取。去重后经已配置的通知渠道（含 Telegram）转发，Agy Reset 通知写明重置的模型，点开跳到 agyreset.com 的对应记录，webhook 的 `kind` 为 `agy_reset`；发送失败的记录仍标记为已见，不再每轮重复播报。
 
 各渠道的发送格式与成功条件见 [架构文档](docs/architecture.md#通知)。
 
 ### 自动点火
 
-点火通过宿主的模型执行回调发送一次最小请求（只要求回复 `OK`，不推理、不用工具），从而开始一个新的 5 小时窗口；点火后会多次复查，确认出现固定的未来 5 小时重置才算成功，否则报未确认并按退避重试，多次失败后熔断。自动点火有两种方式（`ignition.mode`，设置页“自动点火”区可选）：默认 `reset`（按重置时间）在每日开始—结束（加宽限分钟）时段内按 5 小时窗口的重置时间调度，默认 7–22 点、结束后宽限 30 分钟；`timetable`（固定时刻表）由开始时刻起每 5 小时一个时刻、不超过结束时刻（结束不晚于开始时指第二天），默认每天 07:00、12:00、17:00、22:00 各点一次，不管窗口是否在计时，错过 10 分钟不补点，失败暂停到下一个时刻，时刻表模式不使用结束后宽限。两种方式的失败重试间隔默认 300 秒、熔断前瞬时失败上限默认 3 次，时刻按插件时区（`timezone`，未设置时跟随 CPA 服务器）计算。
+点火通过宿主的模型执行回调发送一次最小请求（只要求回复 `OK`，不推理、不用工具），从而开始一个新的 5 小时窗口；点火后会多次复查，确认出现固定的未来 5 小时重置才算成功，否则报未确认并按退避重试，多次失败后熔断。自动点火有两种方式（`ignition.mode`，设置页“自动点火”区可选）：默认 `reset`（按重置时间）在每日开始—结束（加宽限分钟）时段内按 5 小时窗口的重置时间调度，默认 7–22 点、结束后宽限 30 分钟；`timetable`（固定时刻表）由开始时刻起每 5 小时一个时刻、不超过结束时刻（结束不晚于开始时指第二天），默认每天 07:00、12:00、17:00、22:00 各点一次，不管窗口是否在计时，错过 10 分钟不补点，失败暂停到下一个时刻，时刻表模式不使用结束后宽限；5 小时额度已用完时，重置之前的时刻跳过，不发请求也不推送通知，点火表显示“5 小时额度已用完”和重置时间。两种方式的失败重试间隔默认 300 秒、熔断前瞬时失败上限默认 3 次，时刻按插件时区（`timezone`，未设置时跟随 CPA 服务器）计算。
 
 点火模型按服务区分：Codex 最新 Luna 优先、Claude 最新 Haiku 优先、Antigravity Gemini 组最新 Flash 优先；Antigravity 自动点火默认关闭，开启后默认只点 Gemini 组。管理页面的“立即操作”卡片是一张点火目标表，每行对应一个额度组。Codex 行有两个独立按钮，顺序固定为“立即重置”在前、“立即点火”在后；其他服务行只有“立即点火”。立即重置只走重置流程，立即点火只走点火流程，两者互不触发。
 
@@ -251,7 +251,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | `ignition.failure_retry_seconds` | 点火瞬时失败后的重试间隔（秒），默认 `300`，最长 `86400`（一天）；`ignition.post_success_hold_seconds`（点火成功后的保持秒数）同样最长一天。 |
 | `ignition.max_transient_failures` | 点火熔断前的瞬时失败上限，默认 `3`。 |
 | `providers.<服务>.monitor` / `.ignite` / `.model` / `.groups` | 每服务的监控开关、自动点火开关、点火模型与点火额度组。Codex 与 Claude 默认点火开启，Antigravity 默认关闭、开启后默认只点 `Gemini` 组；Kimi 与 Grok 不点火。 |
-| `codex_reset_updates` | Did Codex Reset 转发：`enabled`（默认关闭）、`poll_seconds`（默认 `300`）、`notify_current_pending`。 |
+| `codex_reset_updates` / `agy_reset_updates` | Did Codex Reset / Agy Reset 转发：`enabled`（默认关闭）、`poll_seconds`（默认 `300`）、`notify_current_pending`。 |
 | `history_retention_days` | 额度历史保留天数，默认 `40`。 |
 | `data_dir` | 状态和历史目录，默认插件目录下的 `data/phoenix`。 |
 | `account_weights` / `account_order` | 账号权重与账号顺序（设置页拖动排序后保存）。 |
