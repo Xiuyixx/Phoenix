@@ -257,7 +257,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | `account_weights` / `account_order` | 账号权重与账号顺序（设置页拖动排序后保存）。 |
 | `hidden_groups` | 页面不显示的额度组，格式为 `服务|额度组名`，如 `kimi|Kimi`；设置页“服务”区的“显示的额度组”可勾选。隐藏后概览与图表不显示该组，监控、点火与通知不受影响。 |
 
-设置页面可以修改通知、提醒规则、点火与高级字段。保存时页面调用 CPA 的管理接口 `PATCH /v0/management/plugins/phoenix/config`，每次带一个随机 `config_token`；CPA 合并后写入 `config.yaml` 并重新下发给插件，页面等到自己的 token 被回显才显示“已生效”，重启后配置仍然有效。管理接口返回的模型列表 API key 与 MCP 密钥一律脱敏，页面留空表示不修改。
+设置页面可以修改通知、提醒规则、点火与高级字段。保存时页面调用 CPA 的 v8 管理接口 `PATCH /v8/management/config/plugins/configs/phoenix`（深合并；清除字段时保存后显式 DELETE 对应路径），每次带一个随机 `config_token`；CPA 合并后写入 `config.yaml` 并重新下发给插件，页面等到自己的 token 被回显才显示“已生效”，重启后配置仍然有效。管理接口返回的模型列表 API key 与 MCP 密钥一律脱敏，页面留空表示不修改。
 
 ## 安全与运行边界
 
@@ -286,7 +286,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 
 ### 设置保存后没有生效
 
-页面保存后会等 CPA 回显 `config_token` 才显示“已生效”。如果一直显示“未能验证”，检查 CPA 版本是否支持 `PATCH /v0/management/plugins/<id>/config`，以及 `config.yaml` 是否可写。
+页面保存后会等 CPA 回显 `config_token` 才显示“已生效”。如果一直显示“未能验证”，检查 CPA 是否为 8.1.20 或更新（v8 管理接口自该版可用），以及 `config.yaml` 是否可写。
 
 ### 没有收到通知
 
