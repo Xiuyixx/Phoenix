@@ -33,11 +33,14 @@ var severityRank = map[string]int{
 // by at most this much; providers return slightly different values per call.
 const resetTolerance = 10 * time.Second
 
-// reminderResetTolerance is the resetTolerance of reset reminders. A passive
-// reading can carry the reset time truncated to the minute (19:59:00 for
-// 19:59:59) while an active query gives it to the second, so a reminder sent
-// for one reading would otherwise be sent again for the other.
-const reminderResetTolerance = 2 * time.Minute
+// alertResetTolerance is the resetTolerance of the alert decisions: whether
+// a cycle ended, whether a recovery renews the threshold baseline, and
+// whether a reset reminder was already sent. A passive reading can carry
+// the reset time truncated to the minute (19:59:00 for 19:59:59) while an
+// active query gives it to the second, so an alert sent for one reading
+// would otherwise be sent again for the other. SameResetCycle keeps the
+// narrower resetTolerance for its other callers.
+const alertResetTolerance = 2 * time.Minute
 
 // RecoveryJump is the rise, in percentage points since the previous reading,
 // that counts as a recovery when the reset time has not changed. Smaller
@@ -347,7 +350,7 @@ func cycleEnded(old *store.WindowState, w quota.Window, now time.Time) bool {
 	oldReset := parseReset(old.Reset)
 	passed := !oldReset.IsZero() && !now.Before(oldReset.Add(-resetTolerance))
 	if !oldReset.IsZero() && !w.Reset.IsZero() {
-		if SameResetCycle(old.Reset, formatReset(w.Reset)) {
+		if resetsWithin(old.Reset, formatReset(w.Reset), alertResetTolerance) {
 			return false
 		}
 		return passed || rose
@@ -479,7 +482,7 @@ func unusedCycle(old *store.WindowState) bool {
 // bounces around a threshold notifies once.
 func renewed(old *store.WindowState, w quota.Window) bool {
 	reset := formatReset(w.Reset)
-	if old.Reset != "" && reset != "" && !SameResetCycle(old.Reset, reset) {
+	if old.Reset != "" && reset != "" && !resetsWithin(old.Reset, reset, alertResetTolerance) {
 		return true
 	}
 	return w.Remaining-old.Remaining >= RecoveryJump
@@ -497,7 +500,7 @@ func dueReminders(ws *store.WindowState, hours []float64, reset string, untilRes
 	var keys []string
 	for _, h := range hours {
 		key := store.ReminderKey(h)
-		if untilReset <= time.Duration(h*float64(time.Hour)) && !resetsWithin(ws.ResetNotices[key], reset, reminderResetTolerance) {
+		if untilReset <= time.Duration(h*float64(time.Hour)) && !resetsWithin(ws.ResetNotices[key], reset, alertResetTolerance) {
 			keys = append(keys, key)
 		}
 	}

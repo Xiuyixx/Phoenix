@@ -28,9 +28,11 @@ import (
 	"github.com/Xiuyixx/Phoenix/internal/store"
 )
 
+// startupDelay gives CPA time to load credentials and executors. Tests
+// shorten it.
+var startupDelay = 20 * time.Second
+
 const (
-	// startupDelay gives CPA time to load credentials and executors.
-	startupDelay       = 20 * time.Second
 	enabledCheckPeriod = 30 * time.Second
 	lockRetryPeriod    = 10 * time.Second
 	pruneInterval      = 6 * time.Hour
@@ -95,7 +97,7 @@ type Engine struct {
 	lockErr            string
 	creds              map[string]*Cred
 	groups             map[string]*GroupView
-	targets            []TargetView
+	targets            map[string]store.TargetState
 	events             []Event
 	lastPoll           time.Time
 	nextPoll           time.Time
@@ -117,9 +119,9 @@ type Engine struct {
 	releaseAt    time.Time
 	// plans is the raw plan per auth index, a copy of state.Plans.
 	plans map[string]string
-	// credProblems is the reason of the credential problem per auth index,
-	// a copy of state.Credentials.
-	credProblems map[string]string
+	// credProblems is the credential problem and ignition hold per auth
+	// index, a copy of state.Credentials.
+	credProblems map[string]credentialSnapshot
 
 	// Owned by the loop goroutine.
 	state *store.State
@@ -162,7 +164,9 @@ type Engine struct {
 	resetIgnite func(authIndex string)
 
 	usageCh chan usageEvent
+	// 每次重启都更换这两个通道，上一轮还没交给主循环的命令不能在重启后执行。
 	cmdCh   chan command
+	runDone chan struct{}
 	wakeCh  chan struct{}
 	stopCh  chan struct{}
 	doneCh  chan struct{}
@@ -199,6 +203,7 @@ func New(opts Options) *Engine {
 		resetState:      map[string]resetGuard{},
 		usageCh:         make(chan usageEvent, 512),
 		cmdCh:           make(chan command),
+		runDone:         make(chan struct{}),
 		wakeCh:          make(chan struct{}, 1),
 		stopCh:          make(chan struct{}),
 		doneCh:          make(chan struct{}),
@@ -338,12 +343,30 @@ func (e *Engine) supervise() {
 					e.logf("error", "后台循环异常，将在 30 秒后重启：%v\n%s", r, debug.Stack())
 				}
 			}()
+			defer e.notRunning()
 			e.run()
 		}()
 		if !e.sleep(restartDelay) {
 			return
 		}
 	}
+}
+
+// notRunning reports the loop as stopped in the status API as soon as a run
+// ends, also after a panic: readiness is revoked before the restart delay,
+// and commands still waiting for the old loop are answered ErrNotRunning
+// instead of running after the restart.
+func (e *Engine) notRunning() {
+	e.mu.Lock()
+	e.running = false
+	if !e.stopped {
+		close(e.runDone)
+		e.cmdCh = make(chan command)
+		e.runDone = make(chan struct{})
+		e.lastPoll, e.nextPoll = time.Time{}, time.Time{}
+		delete(e.pollErrs, "")
+	}
+	e.mu.Unlock()
 }
 
 func (e *Engine) releaseLock() {
@@ -421,10 +444,11 @@ func (e *Engine) openStores(cfg config.Config) error {
 	e.mu.Lock()
 	e.dataDir = dir
 	e.lang = notify.NormalizeLang(state.Language)
-	e.credProblems = map[string]string{}
+	e.credProblems = map[string]credentialSnapshot{}
+	e.targets = nil
 	for authIndex, st := range state.Credentials {
 		if st != nil && st.Reason != "" {
-			e.credProblems[authIndex] = st.Reason
+			e.credProblems[authIndex] = credentialSnapshot{st.Reason, !st.Changed}
 		}
 	}
 	e.plans = map[string]string{}

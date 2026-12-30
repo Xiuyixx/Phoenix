@@ -342,7 +342,7 @@ func TestStreamCaptureErrors(t *testing.T) {
 func TestStreamErrorKeepsSuspension(t *testing.T) {
 	google := `{"code":403,"message":"SECRET This service has been disabled in this account for violation of Terms of Service.","status":"PERMISSION_DENIED","details":[{"reason":"TOS_VIOLATION","metadata":{"appeal_url":"https://forms.gle/hGzM9MEUv2azZsrb9"}}]}`
 	openai := `{"message":"SECRET Your account has been deactivated.","type":"invalid_request_error","code":"account_deactivated"}`
-	phrase := `{"code":403,"message":"SECRET This service has been disabled in this account."}`
+	phrase := `{"code":403,"message":"SECRET This account has been disabled."}`
 	for _, tc := range []struct {
 		name, detail, code, appeal string
 	}{
@@ -381,5 +381,48 @@ func TestStreamErrorKeepsSuspension(t *testing.T) {
 	err = streamErrorText(`{"error":{"code":403,"message":"The caller does not have permission","status":"PERMISSION_DENIED"}}`)
 	if d := failure.Diagnose(err); d.Reason != "" || host.StatusOf(err) != 403 {
 		t.Fatalf("%+v", d)
+	}
+}
+
+// A model disabled in the account is sorted alike when CPA reports it in
+// the stream: only the fixed wording is kept, and another status or code
+// decides before it.
+func TestModelDisabledInStream(t *testing.T) {
+	const said = `"message":"SECRET Model x is disabled in this account."`
+	for _, tc := range []struct {
+		name, detail string
+		status       int
+		rejected     bool
+	}{
+		{"status 403", `{"code":403,` + said + `}`, 403, true},
+		{"status 400", `{"code":400,` + said + `}`, 400, true},
+		{"no status", `{` + said + `}`, 403, true},
+		{"generic code", `{"type":"api_error",` + said + `}`, 403, true},
+		{"permission code", `{"type":"permission_error",` + said + `}`, 403, true},
+		{"rate limit code", `{"type":"rate_limit_error",` + said + `}`, 429, false},
+		{"authentication code", `{"type":"authentication_error",` + said + `}`, 401, false},
+		{"status 503", `{"code":503,` + said + `}`, 503, false},
+		{"rate limit words", `{"type":"api_error","message":"SECRET rate limit, disabled in this account"}`, 500, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := streamErrorText(`{"error":` + tc.detail + `}`)
+			if host.StatusOf(err) != tc.status || ignite.ModelRejected(err) != tc.rejected ||
+				failure.Diagnose(err).Reason == failure.ReasonSuspended || strings.Contains(err.Error(), "SECRET") {
+				t.Fatalf("error %v, rejected %v, diagnosis %+v", err, ignite.ModelRejected(err), failure.Diagnose(err))
+			}
+			if kept := strings.Contains(err.Error(), "disabled in this account"); kept != tc.rejected {
+				t.Fatalf("error %v", err)
+			}
+		})
+	}
+	// Evidence of a suspension decides first.
+	for _, detail := range []string{
+		`{"code":403,` + said + `,"details":[{"reason":"TOS_VIOLATION"}]}`,
+		`{"code":403,"message":"SECRET This service has been disabled in this account for violation of Terms of Service."}`,
+	} {
+		err := streamErrorText(`{"error":` + detail + `}`)
+		if failure.Diagnose(err).Reason != failure.ReasonSuspended || ignite.ModelRejected(err) || strings.Contains(err.Error(), "SECRET") {
+			t.Fatalf("error %v, diagnosis %+v", err, failure.Diagnose(err))
+		}
 	}
 }

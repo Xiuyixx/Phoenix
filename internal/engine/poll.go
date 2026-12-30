@@ -317,7 +317,15 @@ func (e *Engine) loadCreds(cfg config.Config) ([]*Cred, error) {
 	for _, cred := range creds {
 		byIndex[cred.AuthIndex] = cred
 	}
+	// 缺席只看原始列表：停用的凭证、未监控的服务仍在列表中，不算删除。
+	present := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if strings.TrimSpace(entry.AuthIndex) != "" {
+			present[entry.AuthIndex] = true
+		}
+	}
 	e.mu.Lock()
+	e.retireAbsent(present)
 	e.creds = byIndex
 	for key, group := range e.groups {
 		cred, ok := byIndex[group.AuthIndex]
@@ -392,7 +400,8 @@ func (e *Engine) poll(ctx context.Context, cfg config.Config, slot time.Time, on
 		}
 	}
 	e.mu.Unlock()
-	e.dirty = true
+	// 状态文件只在状态真的变化时重写：各步自己标记 dirty，一轮全部查询
+	// 失败或没有账号时不重写相同内容。
 	e.checkCooldowns(ctx, cfg)
 	e.checkStaleQuotas(ctx, cfg)
 	e.flushCredentialNotices(ctx, start)

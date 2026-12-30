@@ -30,7 +30,7 @@ func TestStatusUnread(t *testing.T) {
 		"c": {AuthIndex: "c", Provider: "codex", Name: "c.json"},
 	}
 	e.pollErrs = map[string]string{"a": "HTTP 500"}
-	e.credProblems = map[string]string{"b": "auth"}
+	e.credProblems = map[string]credentialSnapshot{"b": {reason: "auth", blocked: true}}
 	e.groups = map[string]*GroupView{
 		"codex:a": {Key: "codex:a", Provider: "codex", AuthIndex: "a", SourceLabel: "GPT", Label: "GPT"},
 	}

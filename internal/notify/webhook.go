@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -141,7 +142,8 @@ type payload struct {
 }
 
 // Deliver sends msg and returns the start of the response, with secrets
-// removed, for the test result.
+// removed, for the test result. The response is "", and left out of the
+// error, when the secrets in the body are not known (opaqueBody).
 func (w *Webhook) Deliver(ctx context.Context, msg Message) (string, error) {
 	values := w.values(msg)
 	var body io.Reader
@@ -158,7 +160,7 @@ func (w *Webhook) Deliver(ctx context.Context, msg Message) (string, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, w.Method, fill(w.URL, values, escape), body)
 	if err != nil {
-		return "", w.redactErr(fmt.Errorf("Webhook 请求无法创建: %w", unwrapURLError(err)))
+		return "", fmt.Errorf("Webhook 请求无法创建: %w", w.requestError(err))
 	}
 	for name, value := range w.Headers {
 		req.Header.Set(name, fill(value, values, headerEscape))
@@ -175,18 +177,22 @@ func (w *Webhook) Deliver(ctx context.Context, msg Message) (string, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", w.redactErr(fmt.Errorf("Webhook 推送失败: %w", unwrapURLError(err)))
+		return "", fmt.Errorf("Webhook 推送失败: %w", w.requestError(err))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	snippet := truncate(w.redact(strings.TrimSpace(string(raw))), 200)
+	snippet, shown := "", ""
+	if !w.opaqueBody() {
+		snippet = truncate(w.redact(strings.TrimSpace(string(raw))), 200)
+		shown = ": " + snippet
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return snippet, fmt.Errorf("Webhook HTTP %d: %s", resp.StatusCode, snippet)
+		return snippet, fmt.Errorf("Webhook HTTP %d%s", resp.StatusCode, shown)
 	}
 	if w.Checked() {
 		var got map[string]any
 		if json.Unmarshal(raw, &got) != nil || got == nil {
-			return snippet, fmt.Errorf("Webhook 响应不是 JSON 对象，无法检查 success_json: %s", snippet)
+			return snippet, fmt.Errorf("Webhook 响应不是 JSON 对象，无法检查 success_json%s", shown)
 		}
 		keys := make([]string, 0, len(w.SuccessJSON))
 		for key := range w.SuccessJSON {
@@ -196,7 +202,7 @@ func (w *Webhook) Deliver(ctx context.Context, msg Message) (string, error) {
 		for _, key := range keys {
 			// A field that is missing is not null.
 			if value, ok := got[key]; !ok || !reflect.DeepEqual(value, w.SuccessJSON[key]) {
-				return snippet, fmt.Errorf("Webhook 响应不符合 success_json（%s）: %s", key, snippet)
+				return snippet, fmt.Errorf("Webhook 响应不符合 success_json（%s）%s", key, shown)
 			}
 		}
 	}
@@ -293,11 +299,26 @@ func fill(template string, values map[string]string, escape func(string) string)
 	})
 }
 
+// opaqueBody reports whether webhook.body is set to anything but a JSON
+// object or array sent as JSON, such as a form or plain text. Nothing
+// tells a key in it from other text, so a response that may repeat it is
+// not shown.
+func (w *Webhook) opaqueBody() bool {
+	body := strings.TrimSpace(w.Body)
+	if body == "" {
+		return false
+	}
+	media, _, err := mime.ParseMediaType(w.contentType())
+	if err != nil || (media != "application/json" && !strings.HasSuffix(media, "+json")) {
+		return true
+	}
+	return body[0] != '{' && body[0] != '[' || !json.Valid([]byte(body))
+}
+
 // secrets returns the parts of the settings that may be keys or tokens: the
 // URL, its user name and password, its longer path segments and query
 // values, the header values and their longer words, and the longer strings
-// of a JSON body, such as an
-// ntfy topic or a Telegram chat ID.
+// and numbers of a JSON body, such as an ntfy topic or a Telegram chat ID.
 func (w *Webhook) secrets() []string {
 	found := []string{w.URL}
 	add := func(value string) {
@@ -336,12 +357,16 @@ func (w *Webhook) secrets() []string {
 		}
 	}
 	var body any
-	if json.Unmarshal([]byte(w.Body), &body) == nil {
+	dec := json.NewDecoder(strings.NewReader(w.Body))
+	dec.UseNumber()
+	if dec.Decode(&body) == nil {
 		var walk func(any)
 		walk = func(value any) {
 			switch v := value.(type) {
 			case string:
 				add(v)
+			case json.Number:
+				add(v.String())
 			case []any:
 				for _, item := range v {
 					walk(item)
@@ -359,18 +384,29 @@ func (w *Webhook) secrets() []string {
 	return found
 }
 
+// longRunPattern is a run of 32 or more base64url or hex characters, as
+// tokens, keys and their hashes are written.
+var longRunPattern = regexp.MustCompile(`[A-Za-z0-9_-]{32,}`)
+
+// redact is text without the secrets of the settings, as they are or
+// escaped for a URL or a JSON string, and without what redact.Text leaves
+// out: credential fields and URL logins the endpoint echoes, and long
+// token-like runs, which go whole before the text is cut to a snippet so
+// that no part of one is left.
 func (w *Webhook) redact(text string) string {
-	// Credential fields and URL logins the endpoint echoes go too, not
-	// only the configured secrets.
-	text = redact.Text(text)
 	for _, secret := range w.secrets() {
-		if secret != "" {
-			text = strings.ReplaceAll(text, secret, "[redacted]")
+		for _, form := range []string{secret, url.QueryEscape(secret), escape(secret), jsonEscape(secret)} {
+			if form != "" {
+				text = strings.ReplaceAll(text, form, "[redacted]")
+			}
 		}
 	}
-	return text
+	return longRunPattern.ReplaceAllString(redact.Text(text), redact.Omitted)
 }
 
-func (w *Webhook) redactErr(err error) error {
-	return errors.New(w.redact(err.Error()))
+// requestError is requestError(err) without the secrets of the settings.
+// It wraps that cleaned error, so errors.Is still finds the cause.
+func (w *Webhook) requestError(err error) error {
+	cleaned := requestError(err)
+	return &cleanError{text: w.redact(cleaned.Error()), err: cleaned}
 }

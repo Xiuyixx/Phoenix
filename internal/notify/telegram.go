@@ -14,6 +14,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/Xiuyixx/Phoenix/internal/config"
+	"github.com/Xiuyixx/Phoenix/internal/redact"
 )
 
 // Telegram sends messages through the Telegram Bot API, one request per
@@ -152,7 +153,7 @@ func (t *Telegram) sendOne(ctx context.Context, chatID, text string) error {
 	target := base + "/bot" + t.Token + "/sendMessage"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(raw))
 	if err != nil {
-		return fmt.Errorf("Telegram 请求无法创建: %w", unwrapURLError(err))
+		return fmt.Errorf("Telegram 请求无法创建: %w", requestError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if t.UserAgent != "" {
@@ -164,21 +165,47 @@ func (t *Telegram) sendOne(ctx context.Context, chatID, text string) error {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("Telegram 推送失败: %w", unwrapURLError(err))
+		return fmt.Errorf("Telegram 推送失败: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("Telegram HTTP %d: %s", resp.StatusCode, truncate(strings.TrimSpace(string(body)), 200))
-	}
-	// A 200 with ok=false is still a failed delivery: without this check
-	// the message would be silently lost while the panel reports success.
+	// Only the Bot API's own description is shown, never the answer as a
+	// whole: a proxy in front of the API may repeat the request URL, bot
+	// token included, in an error page of its own.
 	var result struct {
 		OK          *bool  `json:"ok"`
 		Description string `json:"description"`
 	}
-	if err := json.Unmarshal(body, &result); err == nil && result.OK != nil && !*result.OK {
-		return fmt.Errorf("Telegram API ok=false: %s", truncate(strings.TrimSpace(result.Description), 200))
+	parsed := json.Unmarshal(body, &result) == nil
+	description := ""
+	if parsed {
+		description = t.cleanDescription(result.Description)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if description == "" {
+			return fmt.Errorf("Telegram HTTP %d", resp.StatusCode)
+		}
+		return fmt.Errorf("Telegram HTTP %d: %s", resp.StatusCode, description)
+	}
+	// A 200 with ok=false is still a failed delivery: without this check
+	// the message would be silently lost while the panel reports success.
+	if parsed && result.OK != nil && !*result.OK {
+		if description == "" {
+			return errors.New("Telegram API ok=false")
+		}
+		return fmt.Errorf("Telegram API ok=false: %s", description)
 	}
 	return nil
+}
+
+// cleanDescription is a Bot API description without the bot token, as it
+// is or escaped, and without other credentials it may repeat.
+func (t *Telegram) cleanDescription(description string) string {
+	text := strings.TrimSpace(description)
+	for _, form := range []string{t.Token, escape(t.Token), jsonEscape(t.Token)} {
+		if form != "" {
+			text = strings.ReplaceAll(text, form, "[redacted]")
+		}
+	}
+	return truncate(redact.Text(text), 200)
 }

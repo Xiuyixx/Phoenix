@@ -146,6 +146,7 @@ func (e *Engine) send(kind, arg string) error {
 func (e *Engine) dispatch(kind, arg string) commandReply {
 	e.mu.Lock()
 	ready := e.running && e.enabled
+	commands, runDone := e.cmdCh, e.runDone
 	e.mu.Unlock()
 	if !ready {
 		return commandReply{err: ErrNotRunning}
@@ -154,7 +155,9 @@ func (e *Engine) dispatch(kind, arg string) commandReply {
 	timer := time.NewTimer(commandTimeout)
 	defer timer.Stop()
 	select {
-	case e.cmdCh <- cmd:
+	case commands <- cmd:
+	case <-runDone:
+		return commandReply{err: ErrNotRunning}
 	case <-timer.C:
 		return commandReply{err: errors.New("后台任务繁忙，请稍后再试")}
 	case <-e.stopCh:
@@ -374,6 +377,9 @@ type AccountStatus struct {
 	// and "suspended" when it disabled the account, see
 	// store.CredentialState; empty otherwise.
 	CredentialProblem string `json:"credential_problem,omitempty"`
+	// CredentialBlocked is true only while the problem holds automatic
+	// ignition. A changed credential may be tried before the problem clears.
+	CredentialBlocked bool `json:"credential_blocked,omitempty"`
 	// Unread is "sign_in" while the credential is rejected or the account
 	// is suspended, and "unreadable" while the last quota query failed;
 	// empty while the account reads normally. Error holds the reason.
@@ -527,10 +533,10 @@ func (e *Engine) Status() Status {
 		LastPoll:           e.lastPoll,
 		NextPoll:           e.nextPoll,
 		Config:             cfg,
-		Targets:            append([]TargetView{}, e.targets...),
 		Providers:          providerInfos(),
 		GroupOrder:         providers.GroupOrder(),
 	}
+	status.Targets = e.targetViewsLocked(cfg, status.Now)
 	status.LatestVersion, status.ReleaseURL = e.latest.Version, e.latest.URL
 	_, status.UTCOffset = e.now().In(e.cfg.Location()).Zone()
 	creds := make([]*Cred, 0, len(e.creds))
@@ -571,7 +577,8 @@ func (e *Engine) Status() Status {
 			Unavailable: cred.Unavailable,
 			Error:       e.pollErrs[cred.AuthIndex],
 
-			CredentialProblem: e.credProblems[cred.AuthIndex],
+			CredentialProblem: e.credProblems[cred.AuthIndex].reason,
+			CredentialBlocked: e.credProblems[cred.AuthIndex].blocked,
 		}
 		switch {
 		case account.CredentialProblem != "":
@@ -728,8 +735,13 @@ const historyLead = 24 * time.Hour
 // reduced to the last sample per bucket. Each series also starts with its
 // last sample before the span, within historyLead, so that the chart line
 // reaches the left edge instead of starting at the first sample in the span.
-// With kind "5h" or "7d" only windows of that kind are returned, otherwise
-// all windows.
+// A window without a sample in the span whose last sample is within
+// historyLead before it has a series with that sample alone: the page
+// estimates the value now from it. The MCP history (bounded) has only
+// windows with a sample in the span. With kind "5h" or "7d" only windows of
+// that kind are returned, otherwise all windows; the bounded scan drops the
+// samples of the others, so that they do not count toward the bucket limit
+// of store.History.QuerySampled.
 func (e *Engine) History(span time.Duration, kind string) (HistoryResponse, error) {
 	return e.historyContext(context.Background(), span, kind, false, nil)
 }
@@ -757,7 +769,13 @@ func (e *Engine) historyContext(ctx context.Context, span time.Duration, kind st
 	if bounded {
 		// MCP 保留有限桶用于预测及响应，不构造管理图表的重置事件。
 		bucket := max(resp.Bucket, max(1, int64(span.Seconds())/2000))
-		records, err = history.QuerySampled(ctx, resp.From.Add(-historyLead), now, bucket, accept)
+		filter := kind == quota.KindFiveHour || kind == quota.KindSevenDay
+		records, err = history.QuerySampled(ctx, resp.From.Add(-historyLead), now, bucket, func(record store.Record) bool {
+			if accept != nil && !accept(record) {
+				return false
+			}
+			return !filter || record.Kind != "s" || historyWindowKind(labels[record.Group], record.Window) == kind
+		})
 	} else {
 		window, err = history.QueryWindow(ctx, resp.From, now)
 		records = window.Records
@@ -772,6 +790,38 @@ func (e *Engine) historyContext(ctx context.Context, span time.Duration, kind st
 	resetEvents := map[string][][2]int64{}
 	knownReset := window.KnownReset
 	previousReset := map[string]int64{}
+	// newSeries starts the series of a record, with its sample before the
+	// span, if any, as its first point.
+	newSeries := func(record store.Record) *Series {
+		key := record.Group + "|" + record.Window
+		seriesKind := historyWindowKind(labels[record.Group], record.Window)
+		s := &Series{Group: record.Group, Window: record.Window, WindowLabel: record.Window, Kind: seriesKind, Points: [][3]float64{}}
+		if label := providers.WindowLabel(record.Window); label != "" {
+			s.WindowLabel = quota.ShortLabel(label)
+		} else if seriesKind != "" {
+			s.WindowLabel = seriesKind
+		}
+		if group, ok := labels[record.Group]; ok {
+			s.Label = group.Label
+			s.SourceLabel = group.SourceLabel
+			s.Provider = group.Provider
+			s.AuthIndex = group.AuthIndex
+			for _, w := range group.Windows {
+				if w.ID == record.Window {
+					s.WindowLabel = quota.ShortLabel(w.Label)
+				}
+			}
+		} else {
+			s.Label = record.Group
+			s.SourceLabel = record.Group
+		}
+		if lead, ok := before[key]; ok {
+			s.Points = append(s.Points, lead)
+		}
+		series[key] = s
+		order = append(order, key)
+		return s
+	}
 	visit := func(record store.Record) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -829,32 +879,7 @@ func (e *Engine) historyContext(ctx context.Context, span time.Duration, kind st
 		}
 		s, ok := series[key]
 		if !ok {
-			// Windows no longer reported are known by their ID.
-			kind := quota.Kind(quota.Window{ID: record.Window})
-			s = &Series{Group: record.Group, Window: record.Window, WindowLabel: record.Window, Kind: kind}
-			if kind != "" {
-				s.WindowLabel = kind
-			}
-			if group, ok := labels[record.Group]; ok {
-				s.Label = group.Label
-				s.SourceLabel = group.SourceLabel
-				s.Provider = group.Provider
-				s.AuthIndex = group.AuthIndex
-				for _, w := range group.Windows {
-					if w.ID == record.Window {
-						s.WindowLabel = quota.ShortLabel(w.Label)
-						s.Kind = quota.Kind(w.Window)
-					}
-				}
-			} else {
-				s.Label = record.Group
-				s.SourceLabel = record.Group
-			}
-			if lead, ok := before[key]; ok {
-				s.Points = append(s.Points, lead)
-			}
-			series[key] = s
-			order = append(order, key)
+			s = newSeries(record)
 		}
 		// The sample before the span stays its own point.
 		if resp.Bucket > 0 && len(s.Points) > 0 {
@@ -878,6 +903,20 @@ func (e *Engine) historyContext(ctx context.Context, span time.Duration, kind st
 			return resp, err
 		}
 	}
+	if !bounded {
+		// A window whose last sample lies before the span, within
+		// historyLead, gets a series with that sample alone.
+		var keys []string
+		for key, record := range window.Before {
+			if _, recent := before[key]; series[key] == nil && recent && record.Kind == "s" {
+				keys = append(keys, key)
+			}
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			newSeries(window.Before[key])
+		}
+	}
 	filter := kind == quota.KindFiveHour || kind == quota.KindSevenDay
 	for _, key := range order {
 		if filter && series[key].Kind != kind {
@@ -890,6 +929,21 @@ func (e *Engine) historyContext(ctx context.Context, span time.Duration, kind st
 		resp.Series = append(resp.Series, *series[key])
 	}
 	return resp, nil
+}
+
+// historyWindowKind returns the kind of the window with the given ID in
+// the history of group: that of the group's current window or, for one no
+// longer reported, the kind its ID tells; empty for another length.
+func historyWindowKind(group GroupView, id string) string {
+	for _, w := range group.Windows {
+		if w.ID == id {
+			return quota.Kind(w.Window)
+		}
+	}
+	if kind := quota.Kind(quota.Window{ID: id}); kind != "" {
+		return kind
+	}
+	return providers.WindowKind(id)
 }
 
 // notifyParams returns the event params of a notification: its title, its

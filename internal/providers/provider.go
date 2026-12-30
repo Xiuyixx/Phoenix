@@ -57,6 +57,9 @@ type Ignition struct {
 	Body func(model string) map[string]any
 	// Candidates returns the models to try for a quota group, in order.
 	Candidates func(group string, available []string) []string
+	// InGroup reports whether a request for model counts against the quota
+	// group. It is nil when every model of the provider does.
+	InGroup func(group, model string) bool
 	// Hint describes the automatic model choice in the settings.
 	Hint Text
 	// HintGroup is the quota group whose first candidate the settings show.
@@ -175,12 +178,16 @@ func Request(p *Provider, model string) (string, []byte, error) {
 // in the list: a rejected override must fall back instead of ending the
 // ignition. The fallback to the listed candidates also applies when the
 // override belongs to a non-Codex provider. The override must exist in
-// available; a missing override is still an error. Only models from
-// available are returned.
+// available and belong to group (CheckGroup); a missing override, or one of
+// another quota group, is still an error: sending it would ignite that
+// group instead of this one. Only models from available are returned.
 func Candidates(p *Provider, group, override string, available []string) ([]string, error) {
 	if override != "" {
 		for _, model := range available {
 			if model == override {
+				if err := CheckGroup(p, group, override); err != nil {
+					return nil, err
+				}
 				out := []string{override}
 				if p.Ignition != nil {
 					out = append(out, p.Ignition.Candidates(group, available)...)
@@ -210,6 +217,44 @@ func Candidates(p *Provider, group, override string, available []string) ([]stri
 		return nil, errors.New("CPA 模型列表中没有适合该凭证的点火模型")
 	}
 	return out, nil
+}
+
+// CheckGroup returns an error when a request for model would count against
+// another quota group of p than group.
+func CheckGroup(p *Provider, group, model string) error {
+	if p == nil || p.Ignition == nil || p.Ignition.InGroup == nil || p.Ignition.InGroup(group, model) {
+		return nil
+	}
+	return fmt.Errorf("点火模型 %s 不属于 %s 额度组", model, group)
+}
+
+// WindowKind returns the kind of a window known by its ID alone, for the
+// history of a window no longer reported: Claude's scoped 7-day windows and
+// Antigravity's buckets. Empty for another ID.
+func WindowKind(id string) string {
+	for _, spec := range claudeWindows {
+		if spec.id == id {
+			return quota.Kind(quota.Window{ID: id, Period: spec.period})
+		}
+	}
+	switch id {
+	case "gemini-5h", "3p-5h":
+		return quota.KindFiveHour
+	case "gemini-weekly", "3p-weekly":
+		return quota.KindSevenDay
+	}
+	return ""
+}
+
+// WindowLabel returns the label of a window known by its ID alone, one of
+// Claude's scoped windows, and "" for another ID.
+func WindowLabel(id string) string {
+	for _, spec := range claudeWindows {
+		if spec.id == id && spec.id != quota.WindowFiveHour && spec.id != quota.WindowSevenDay {
+			return spec.label
+		}
+	}
+	return ""
 }
 
 // chatBody is an OpenAI chat completion request for model.

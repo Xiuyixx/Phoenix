@@ -147,7 +147,7 @@ func (h *History) Scan(ctx context.Context, from, to time.Time, visit func(Recor
 					return err
 				}
 				var err error
-				line, err = readHistoryLine(reader, line[:0])
+				line, err = readHistoryLine(ctx, reader, line[:0])
 				if err == io.EOF {
 					return nil
 				}
@@ -176,9 +176,10 @@ func (h *History) Scan(ctx context.Context, from, to time.Time, visit func(Recor
 const maxHistoryLine = 1 << 20
 
 // readHistoryLine reads the next line of r into buf, without its newline.
-// A line longer than maxHistoryLine is read to its end and returned as nil.
-// A last line without a newline is returned too; io.EOF comes only after it.
-func readHistoryLine(r *bufio.Reader, buf []byte) ([]byte, error) {
+// A line longer than maxHistoryLine is read to its end and returned as nil;
+// the end of ctx stops that too. A last line without a newline is returned
+// too; io.EOF comes only after it.
+func readHistoryLine(ctx context.Context, r *bufio.Reader, buf []byte) ([]byte, error) {
 	overlong := false
 	for {
 		chunk, err := r.ReadSlice('\n')
@@ -191,6 +192,9 @@ func readHistoryLine(r *bufio.Reader, buf []byte) ([]byte, error) {
 		}
 		switch {
 		case err == bufio.ErrBufferFull:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			continue
 		case err == io.EOF && (overlong || len(buf) > 0):
 			// The last line, without its newline.

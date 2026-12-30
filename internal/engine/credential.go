@@ -91,18 +91,29 @@ func (e *Engine) credentialProblem(authIndex string) string {
 	return ""
 }
 
-// publishCredential copies the problem reason of an account for Status.
+type credentialSnapshot struct {
+	reason  string
+	blocked bool
+}
+
+// publishCredential 同时发布凭证问题和点火是否暂停。更换凭证后问题仍在，
+// 允许按日程重试。调用方在主循环中，状态已先更新。
 func (e *Engine) publishCredential(authIndex, reason string) {
+	blocked := reason != "" && e.credentialBlocked(authIndex)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.credProblems == nil {
-		e.credProblems = map[string]string{}
+		e.credProblems = map[string]credentialSnapshot{}
 	}
 	if reason == "" {
 		delete(e.credProblems, authIndex)
 	} else {
-		e.credProblems[authIndex] = reason
+		e.credProblems[authIndex] = credentialSnapshot{reason, blocked}
 	}
+}
+
+func clearQueryFailures(st *store.CredentialState) {
+	st.QueryFingerprint, st.QueryReason, st.QuerySince, st.QueryCount = "", "", 0, 0
 }
 
 // noteFingerprint marks the credential problem of cred as changed when the
@@ -110,17 +121,33 @@ func (e *Engine) publishCredential(authIndex, reason string) {
 // with. Ignition then tries again. A problem recorded while the file could
 // not be read has no fingerprint to compare; the first readable file counts
 // as changed, so that ignition tries once and records the fingerprint if it
-// fails again.
+// fails again. The login the problem was found with, seen again, holds
+// ignition back again. Query failures counted for another login are dropped:
+// they say nothing of this one.
 func (e *Engine) noteFingerprint(cred *Cred, fingerprint string) {
 	if e.state == nil {
 		return
 	}
 	st := e.state.Credentials[cred.AuthIndex]
-	if st == nil || st.Reason == "" || st.Changed || fingerprint == "" || fingerprint == st.Fingerprint {
+	if st == nil || fingerprint == "" {
 		return
 	}
-	st.Changed = true
+	if st.QueryReason != "" && st.QueryFingerprint != fingerprint {
+		clearQueryFailures(st)
+		e.dirty = true
+		e.forgetEmptyCredential(cred.AuthIndex)
+	}
+	changed := fingerprint != st.Fingerprint
+	if st.Reason == "" || st.Changed == changed {
+		return
+	}
+	st.Changed = changed
+	clearQueryFailures(st)
 	e.dirty = true
+	e.publishCredential(cred.AuthIndex, st.Reason)
+	if !st.Changed {
+		return
+	}
 	if st.Fingerprint == "" {
 		e.logf("info", "%s 的凭证在出现问题时无法读取，现在可以读取，恢复自动点火", accountLabel(cred))
 		return
@@ -150,16 +177,17 @@ func (e *Engine) noteQueryFailure(ctx context.Context, cred *Cred, fingerprint s
 	now := e.now()
 	if d.Reason != failure.ReasonAuth && d.Reason != failure.ReasonSuspended {
 		if st.QueryReason != "" {
-			st.QueryReason, st.QuerySince, st.QueryCount = "", 0, 0
+			clearQueryFailures(st)
 			e.dirty = true
 		}
 		e.forgetEmptyCredential(cred.AuthIndex)
 		return
 	}
-	if st.Reason == d.Reason {
+	if st.Reason == d.Reason && !st.Changed {
 		return
 	}
-	if st.QueryReason != d.Reason {
+	if st.QueryReason != d.Reason || st.QueryFingerprint != fingerprint {
+		st.QueryFingerprint = fingerprint
 		st.QueryReason, st.QuerySince, st.QueryCount = d.Reason, now.Unix(), 0
 	}
 	st.QueryCount++
@@ -186,6 +214,8 @@ func (e *Engine) noteCredentialProblem(ctx context.Context, cred *Cred, group st
 			st.Ignited = true
 		}
 		st.Changed = false
+		clearQueryFailures(st)
+		e.publishCredential(cred.AuthIndex, st.Reason)
 		return
 	}
 	ignited := source == sourceIgnite || st.Reason != "" && !st.Changed && ignitionConfirmed(st)
@@ -254,7 +284,7 @@ func (e *Engine) noteCredentialOK(ctx context.Context, cred *Cred, source string
 		return
 	}
 	if source == sourceQuery && st.QueryReason != "" {
-		st.QueryReason, st.QuerySince, st.QueryCount = "", 0, 0
+		clearQueryFailures(st)
 		e.dirty = true
 	}
 	if st.Reason == "" || source == sourceQuery && ignitionConfirmed(st) {

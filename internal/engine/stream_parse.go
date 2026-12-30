@@ -34,6 +34,12 @@ var streamErrorCodes = map[string]int{
 
 // streamAppealURL allowlists the appeal forms of suspended accounts kept from
 // a stream error, such as Google's https://forms.gle/... link.
+// genericStreamCodes are the codes that say nothing of the kind of error:
+// their 500 is no status of the refusal itself.
+var genericStreamCodes = map[string]bool{
+	"": true, "api_error": true, "server_error": true, "internal_server_error": true,
+}
+
 var streamAppealURL = regexp.MustCompile(`^https://(?:forms\.gle/[A-Za-z0-9]{1,64}|support\.google\.com/[A-Za-z0-9/_-]{1,128})$`)
 
 var streamErrorStatusPrefix = regexp.MustCompile(`(?i)^(?:http(?: status)?|status(?: code)?)[: ]+([0-9]{3})\b`)
@@ -124,7 +130,8 @@ func streamError(v map[string]any) error {
 		}
 	}
 	message := "ignition provider stream error"
-	phrase := failure.SuspendedPhrase(str(detail["message"]))
+	rawMessage := str(detail["message"])
+	phrase := failure.SuspendedPhrase(rawMessage)
 	if phrase != "" && (explicit == 0 || explicit == 400 || explicit == 401 || explicit == 403) {
 		message += ": " + phrase
 	} else {
@@ -139,6 +146,28 @@ func streamError(v map[string]any) error {
 		// account_deactivated as invalid_request_error, which would read
 		// as a rejected model.
 		status = 403
+	}
+	// A model disabled in the account keeps the matching constant of
+	// failure.ModelDisabledPhrase, so that failure.ModelDisabled sorts it
+	// like the same HTTP error. Without a status, or with only the 500 of
+	// a generic code, it is a 403 as well; a status or code of another
+	// kind, such as a rate limit, decides alone. Words of another kind in
+	// the message keep a status that would only be inferred from being
+	// inferred: they are not read as that kind either.
+	if words := failure.ModelDisabledPhrase(rawMessage); words != "" && len(identifiers) == 0 && phrase == "" {
+		code, typ := str(detail["code"]), str(detail["type"])
+		generic := genericStreamCodes[code] && genericStreamCodes[typ] && code+typ != ""
+		if explicit == 0 && (status == 0 || generic) {
+			lower := strings.ToLower(rawMessage)
+			if !strings.Contains(lower, "rate limit") && !strings.Contains(lower, "rate_limit") &&
+				!strings.Contains(lower, "too many requests") && !strings.Contains(lower, "unauthorized") &&
+				!strings.Contains(lower, "authentication") {
+				status = 403
+			}
+		}
+		if status == 400 || status == 403 || status == 404 {
+			message += ": " + words
+		}
 	}
 	for _, key := range []string{"code", "type"} {
 		value := str(detail[key])

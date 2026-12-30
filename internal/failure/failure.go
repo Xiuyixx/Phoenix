@@ -76,8 +76,12 @@ var suspendedPhrases = []string{
 	"account is disabled",
 	"account is suspended",
 	"organization has been disabled",
-	"disabled in this account",
 }
+
+// modelDisabledPhrase says that something is disabled in the account, which
+// can be a single model. It is no evidence of a suspension: Google's
+// suspension also carries TOS_VIOLATION or names the Terms of Service.
+const modelDisabledPhrase = "disabled in this account"
 
 // authCodes are error codes of a rejected credential.
 var authCodes = []string{"invalid_grant", "unauthorized", "unauthenticated", "invalid_token", "authentication_error", "token_expired", "token_revoked"}
@@ -211,6 +215,36 @@ func SuspendedPhrase(text string) string {
 		}
 	}
 	return ""
+}
+
+// ModelDisabledPhrase returns modelDisabledPhrase when text contains it and
+// no suspendedPhrases entry, empty otherwise. The result is a constant and
+// never provider text.
+func ModelDisabledPhrase(text string) string {
+	if SuspendedPhrase(text) == "" && strings.Contains(strings.ToLower(text), modelDisabledPhrase) {
+		return modelDisabledPhrase
+	}
+	return ""
+}
+
+// ModelDisabled reports whether err is a refusal with HTTP 400, 403 or 404
+// that says something is disabled in the account, without evidence that the
+// account itself is suspended or its credential rejected. It is handled as a
+// model the account cannot use.
+func ModelDisabled(err error) bool {
+	if err == nil {
+		return false
+	}
+	d := Diagnose(err)
+	if d.Reason != "" || d.Status != 400 && d.Status != 403 && d.Status != 404 {
+		return false
+	}
+	if ModelDisabledPhrase(err.Error()) != "" {
+		return true
+	}
+	// The body of a quota query error can be longer than its Error text.
+	var httpErr *quota.HTTPError
+	return errors.As(err, &httpErr) && ModelDisabledPhrase(httpErr.Body) != ""
 }
 
 // fallbackSummary is the summary of an error without a readable message.

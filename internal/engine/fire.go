@@ -15,6 +15,7 @@ import (
 	"github.com/Xiuyixx/Phoenix/internal/notify"
 	"github.com/Xiuyixx/Phoenix/internal/providers"
 	"github.com/Xiuyixx/Phoenix/internal/quota"
+	"github.com/Xiuyixx/Phoenix/internal/store"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -112,6 +113,11 @@ func groupIgnitable(cfg config.Config, provider, sourceLabel string) bool {
 func (e *Engine) collectTargets(cfg config.Config) []target {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.collectTargetsLocked(cfg)
+}
+
+// collectTargetsLocked is collectTargets with mu held.
+func (e *Engine) collectTargetsLocked(cfg config.Config) []target {
 	var out []target
 	for _, group := range e.groups {
 		cred := e.creds[group.AuthIndex]
@@ -180,7 +186,9 @@ func (e *Engine) nextDue(cfg config.Config) time.Time {
 	return next
 }
 
-// refreshTargets rebuilds the ignition status shown on the page.
+// refreshTargets 在主循环中记录点火计划，只发布调度状态的副本。窗口随每次
+// 读取更新，展示用的时间由 targetViewsLocked 按状态快照中的窗口计算，这样
+// 一轮轮询中途读到的状态也不会把新窗口和旧的下次点火拼在一起。
 func (e *Engine) refreshTargets(cfg config.Config) {
 	if e.state == nil {
 		return
@@ -188,9 +196,36 @@ func (e *Engine) refreshTargets(cfg config.Config) {
 	schedule := e.schedule(cfg)
 	now := e.now()
 	targets := e.collectTargets(cfg)
-	views := make([]TargetView, 0, len(targets))
+	states := make(map[string]store.TargetState, len(targets))
 	for _, t := range targets {
 		ts := e.state.Target(t.group.Key)
+		if _, blocked := exhaustedWindow(t.group, now); !blocked && cfg.Ignition.Enabled && !e.credentialBlocked(t.cred.AuthIndex) {
+			if _, changed := schedule.Plan(ts, t.reset, t.usedUp, now); changed {
+				e.dirty = true
+			}
+		}
+		states[t.group.Key] = *ts
+	}
+	e.mu.Lock()
+	e.targets = states
+	e.mu.Unlock()
+}
+
+// targetViewsLocked builds the ignition status shown on the page and read
+// by the tools, from the current groups and the target states refreshTargets
+// published. A group without a published state yet, as one that appeared
+// during this round, waits for the next refreshTargets. Plan only changes a
+// local copy: reading the status does not change the ignition plan.
+// The caller holds mu.
+func (e *Engine) targetViewsLocked(cfg config.Config, now time.Time) []TargetView {
+	schedule := e.schedule(cfg)
+	views := make([]TargetView, 0, len(e.targets))
+	for _, t := range e.collectTargetsLocked(cfg) {
+		state, ok := e.targets[t.group.Key]
+		if !ok {
+			continue
+		}
+		ts := &state
 		view := TargetView{
 			Key:                 t.group.Key,
 			Label:               t.group.Label,
@@ -211,12 +246,8 @@ func (e *Engine) refreshTargets(cfg config.Config) {
 		if w, blocked := exhaustedWindow(t.group, now); blocked {
 			view.BlockedWindow = quota.ShortLabel(w.Label)
 			view.BlockedUntil = w.Reset
-		} else if cfg.Ignition.Enabled && !e.credentialBlocked(t.cred.AuthIndex) {
-			due, changed := schedule.Plan(ts, t.reset, t.usedUp, now)
-			if changed {
-				e.dirty = true
-			}
-			view.NextDue = due
+		} else if cfg.Ignition.Enabled && !e.credProblems[t.cred.AuthIndex].blocked {
+			view.NextDue, _ = schedule.Plan(ts, t.reset, t.usedUp, now)
 			if schedule.Timetable() {
 				// The slot skipped may be closed already
 				// (ClosedSlotEpoch), which must not hide why.
@@ -230,9 +261,7 @@ func (e *Engine) refreshTargets(cfg config.Config) {
 		}
 		views = append(views, view)
 	}
-	e.mu.Lock()
-	e.targets = views
-	e.mu.Unlock()
+	return views
 }
 
 func epochTime(epoch float64) time.Time {
@@ -463,10 +492,30 @@ func (e *Engine) group(key string) (GroupView, bool) {
 	return snapshot, true
 }
 
+// checkUnlisted checks a model that is sent without a model list: a
+// "<provider>/<model>" name of another provider is refused, and the model
+// must count against the quota group (providers.CheckGroup). CPA model names
+// are otherwise flat, so the group check is what keeps an Antigravity model
+// of the other pool from igniting it.
+func checkUnlisted(spec *providers.Provider, group, model string, cred *Cred) error {
+	if provider, _, ok := strings.Cut(model, "/"); ok {
+		if other := providers.Lookup(provider); other != nil && spec != nil &&
+			other.ID != spec.ID && !strings.EqualFold(provider, cred.HostProvider) {
+			return fmt.Errorf("点火模型 %s 属于 %s，不能用于该账号", model, provider)
+		}
+	}
+	return providers.CheckGroup(spec, group, model)
+}
+
 // execute sends the ignition request with the newest candidate model. It
 // tries the next candidate when CPA rejects a model for the pinned
 // credential, and once per ignition when the provider refuses a model. sent
 // is when the request that worked was sent, zero when none did.
+//
+// Without a model list, the configured model or the last working one is
+// sent. Either must be of the account's provider and of the target's quota
+// group (checkUnlisted): a configured model that is not returns ErrNoModel,
+// as with a list, and such a last working model is not used.
 func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (string, pluginapi.HostModelExecutionResponse, time.Time, error) {
 	var empty pluginapi.HostModelExecutionResponse
 	spec := providers.Lookup(t.group.Provider)
@@ -478,8 +527,11 @@ func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (stri
 	var candidates []string
 	switch {
 	case err != nil && override != "":
+		if err := checkUnlisted(spec, t.group.SourceLabel, override, t.cred); err != nil {
+			return "", empty, time.Time{}, fmt.Errorf("%w: %v", ignite.ErrNoModel, err)
+		}
 		candidates = []string{override}
-	case err != nil && ts.LastModel != "":
+	case err != nil && ts.LastModel != "" && checkUnlisted(spec, t.group.SourceLabel, ts.LastModel, t.cred) == nil:
 		// Keep igniting with the last working model while the list is unavailable.
 		candidates = []string{ts.LastModel}
 	case err != nil:

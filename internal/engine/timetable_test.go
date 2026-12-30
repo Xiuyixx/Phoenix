@@ -157,7 +157,7 @@ func TestTimetableCredentialPauseAndRecovery(t *testing.T) {
 	}
 	// A changed credential resumes at the next slot.
 	fail = false
-	e.state.Credential("3").Changed = true
+	h.files["3"] = `{"access_token":"t3-new","refresh_token":"r3-new"}`
 	c.t = time.Date(2026, 10, 4, 22, 0, 3, 0, shanghai)
 	e.poll(ctx, cfg, c.t, "", false)
 	e.performDue(ctx, cfg)

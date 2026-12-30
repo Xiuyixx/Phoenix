@@ -558,9 +558,12 @@ func TestIgnitionConfirmsAQueryProblem(t *testing.T) {
 	c := &clock{t: time.Date(2026, 11, 16, 7, 0, 0, 0, shanghai)}
 	h := claudeIgnitionHost(c, nil)
 	h.files["3"] = `{"access_token":"t3","refresh_token":"r3"}`
-	rejected := false
+	rejected, down := false, false
 	base := h.http
 	h.http = func(req pluginapi.HTTPRequest) pluginapi.HTTPResponse {
+		if req.URL == providers.ClaudeUsageURL && down {
+			return pluginapi.HTTPResponse{StatusCode: 502}
+		}
 		if req.URL == providers.ClaudeUsageURL && rejected {
 			return pluginapi.HTTPResponse{StatusCode: 403, Body: []byte(tosBody)}
 		}
@@ -582,7 +585,9 @@ func TestIgnitionConfirmsAQueryProblem(t *testing.T) {
 		t.Fatalf("query problem: %d ignitions, %+v", len(h.executed), sender.sent)
 	}
 	h.files["3"] = `{"access_token":"t3-new","refresh_token":"r3-new"}`
+	down = true
 	e.poll(ctx, cfg, c.t, "", false)
+	down = false
 	e.performDue(ctx, cfg)
 	if st := e.state.Credentials["3"]; len(h.executed) != 1 || st.Source != sourceQuery || !st.Ignited || !e.credentialBlocked("3") || len(sender.sent) != 1 {
 		t.Fatalf("ignition after a new login: %d ignitions, state %+v, sent %+v", len(h.executed), st, sender.sent)
