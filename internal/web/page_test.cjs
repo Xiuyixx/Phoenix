@@ -345,7 +345,7 @@ test("account cards keep only identity in the heading and place actions after th
     children.filter(Boolean).forEach(child => node.appendChild(child));
     return node;
   };
-  const ctx = context(["renderAccounts", "hiddenGroups", "groupHidden", "accountUnread"], {
+  const ctx = context(["renderAccounts", "hiddenGroups", "groupHidden", "accountUnread", "agyQuotaHint"], {
     accountDrag: null, accountsBehind: false, SENSITIVE: "account-sensitive",
     status: { accounts: [
       { name: "a", provider: "codex", title: "GPT#first", email: "first@example.com", plan: "Pro", groups: [] },
@@ -1793,7 +1793,7 @@ test("an unreadable account stays on its card with the reason, and a hidden or r
     return node;
   };
   const text = node => (node.textContent || "") + node.children.map(text).join(" ");
-  const ctx = context(["renderAccounts", "hiddenGroups", "groupHidden", "accountUnread"], {
+  const ctx = context(["renderAccounts", "hiddenGroups", "groupHidden", "accountUnread", "agyQuotaHint"], {
     accountDrag: null, accountsBehind: false, SENSITIVE: "account-sensitive",
     status: { config: { hidden_groups: ["kimi|Kimi"] }, providers: [{ id: "kimi", title: "Kimi", quota_groups: ["Kimi"] }], accounts: [
       { name: "a", provider: "codex", title: "GPT#a", email: "a@example.com", error: "HTTP 500", unread: "unreadable",
@@ -1819,6 +1819,60 @@ test("an unreadable account stays on its card with the reason, and a hidden or r
   assert.match(text(cards.children[1]), /unread_sign_in/);
 });
 
+test("an Antigravity quota refusal shows one localized hint on the card and on refresh", async () => {
+  const raw = "上游 HTTP 403: {\"error\":{\"code\":403,\"message\":\"The caller does not have permission\",\"status\":\"PERMISSION_DENIED\"}}";
+  const cards = saveNode("DIV"), toasts = [];
+  const element = (tag, attrs = {}, children = []) => {
+    const node = saveNode(tag.toUpperCase(), attrs);
+    if (attrs.text) node.textContent = attrs.text;
+    children.filter(Boolean).forEach(child => node.appendChild(child));
+    return node;
+  };
+  const account = { name: "a", auth_index: "agy1", provider: "antigravity", title: "Antigravity#a",
+    email: "a@example.com", error: raw + "；" + raw, unread: "unreadable",
+    groups: [{ source_label: "Gemini", windows: [{}] }] };
+  const ctx = context(["renderAccounts", "hiddenGroups", "groupHidden", "accountUnread", "agyQuotaHint", "runAction"], {
+    accountDrag: null, accountsBehind: false, SENSITIVE: "account-sensitive", API: "api",
+    status: { accounts: [account] },
+    rawConfig: {}, masked: false, renderAccountSettings: () => {}, accountWeight: () => 1,
+    providerList: () => [], providerTitle: () => "Antigravity",
+    fmtWeight: String, parseTime: () => null, $: () => cards,
+    clear: node => { node.textContent = ""; node.children = []; }, el: element,
+    translate: (key, value) => key === "agy_usage_denied" ? "额度查询被拒绝，不代表无法聊天" :
+      value === undefined ? key : key + ": " + value,
+    maskedNodes: text => [element("span", { text })],
+    quotaRow: () => element("div", { class: "quota-row", text: "50%" }),
+    freshness: () => null,
+    snapshotButton: () => element("button", { class: "snapshot" }),
+    api: async () => ({ ok: false, error: raw }), renderStatus: () => {}, loadHistory: () => {},
+    toast: text => toasts.push(text),
+  });
+  const error = () => cards.children[0].children.find(node => node.attrs.class === "error-text");
+  ctx.renderAccounts();
+  // The refusal repeated in one message shows once; the raw error stays
+  // on hover while unmasked.
+  assert.equal(error().children[0].textContent, "额度查询被拒绝，不代表无法聊天");
+  assert.equal(error().attrs.title, raw + "；" + raw);
+  const refresh = cards.children[0].children.at(-1).children[1];
+  await refresh.attrs.onclick();
+  assert.deepEqual(toasts, ["额度查询被拒绝，不代表无法聊天"]);
+
+  // Masked, the raw error is not on hover either; a suspended account
+  // keeps the sign-in wording, and other errors stay as they were.
+  ctx.masked = true;
+  ctx.renderAccounts();
+  assert.equal(error().attrs.title, null);
+  account.unread = "sign_in";
+  account.credential_problem = "suspended";
+  ctx.renderAccounts();
+  assert.match(error().children[0].textContent, /unread_sign_in/);
+  account.unread = "unreadable";
+  account.credential_problem = "";
+  account.error = "HTTP 500";
+  ctx.renderAccounts();
+  assert.equal(error().children[0].textContent, "unread：HTTP 500");
+});
+
 test("a card showing one quota group omits its title, several groups keep theirs", () => {
   const cards = saveNode("DIV");
   const element = (tag, attrs = {}, children = []) => {
@@ -1830,7 +1884,7 @@ test("a card showing one quota group omits its title, several groups keep theirs
   const group = label => ({ source_label: label, windows: [{}] });
   const account = (name, groups) => ({ name, provider: "antigravity", title: "Antigravity#" + name,
     email: name + "@example.com", groups });
-  const ctx = context(["renderAccounts", "hiddenGroups", "groupHidden", "accountUnread"], {
+  const ctx = context(["renderAccounts", "hiddenGroups", "groupHidden", "accountUnread", "agyQuotaHint"], {
     accountDrag: null, accountsBehind: false, SENSITIVE: "account-sensitive",
     // Fable is hidden, so the third card shows one group of its two.
     status: { config: { hidden_groups: ["antigravity|Fable"] }, providers: [], accounts: [

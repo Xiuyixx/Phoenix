@@ -6,7 +6,7 @@
 
 Phoenix 是一个面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的原生插件，围绕 Codex、Claude 与 Antigravity 订阅凭证提供额度状态、账号错误通知、自动点火、自动重置以及管理页面操作入口。Kimi 与 Grok 在服务列表中标记为不支持，不参与轮询与点火。
 
-当前版本：`0.1.23`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
+当前版本：`0.1.24`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
 
 ## 目录
 
@@ -49,12 +49,12 @@ uname -m
 - `x86_64` → `amd64`。
 - `aarch64` 或 `arm64` → `arm64`。
 
-打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.23`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
+打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.24`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
 
 Linux amd64 示例：
 
 ```bash
-VERSION=0.1.23
+VERSION=0.1.24
 mkdir -p /tmp/phoenix-$VERSION
 cd /tmp/phoenix-$VERSION
 curl -fL -o phoenix.zip "https://github.com/Xiuyixx/Phoenix/releases/download/v$VERSION/phoenix_${VERSION}_linux_amd64.zip"
@@ -72,7 +72,7 @@ unzip -o phoenix.zip
 Windows 使用 PowerShell 校验：
 
 ```powershell
-$version = "0.1.23"
+$version = "0.1.24"
 $file = "phoenix_${version}_windows_amd64.zip"
 (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
 Get-Content "${file}.sha256"
@@ -163,7 +163,7 @@ sudo systemctl restart cliproxyapi
 
 Phoenix 通过主动轮询（默认每 300 秒）与被动接收 CPA 的 usage 回调两条路径收集额度数据，覆盖 5 小时与 7 天两个窗口。没有收到有效额度数据时，页面显示等待状态，不会把缺失数据当成 100% 或 0% 使用量。
 
-额度采样会持久化到插件数据目录下的历史文件（默认保留 40 天），管理页面用“额度变化”图表展示：总览按采样点着色（满/高/中/低/空五档，与额度条同色），可点开单账号详情曲线（含匀速参考线、预测线与重置标记），支持 5 小时 / 7 天窗口与时间范围切换。缺数据的时段按已有读数和重置时间估算（跨重置回满），估算段在详情图为半透明实线、在概览条带中更淡，悬停标注“（估算）”；匀速参考线、速率与样本数只用真实样本。账号读不到或登录失效时卡片留在原组显示原因，不计入合计，恢复读到后自动恢复。额度卡底部标注读数来源（主动查询 / 被动读取）与读取时间。
+额度采样会持久化到插件数据目录下的历史文件（默认保留 40 天），管理页面用“额度变化”图表展示：总览按采样点着色（满/高/中/低/空五档，与额度条同色），可点开单账号详情曲线（含匀速参考线、预测线与重置标记），支持 5 小时 / 7 天窗口与时间范围切换。缺数据的时段按已有读数和重置时间估算（跨重置回满），估算段在详情图为半透明实线、在概览条带中更淡，悬停标注“（估算）”；匀速参考线、速率与样本数只用真实样本。账号读不到或登录失效时卡片留在原组显示原因，不计入合计，恢复读到后自动恢复；Antigravity 额度查询被权限拒绝时提示简化为“额度查询被拒绝，不代表无法聊天”，未打码时悬停可看错误原文。额度卡底部标注读数来源（主动查询 / 被动读取）与读取时间。
 
 设置页的“账号”区支持拖动排序、填写名称与权重，卡片与图表的顺序跟随账号顺序；名称取自 CPA 凭证备注的第一行。
 

@@ -188,7 +188,7 @@
       notify_error: "通知设置无效，未启用：{0}",
       no_models_key: "未设置模型列表 API key，自动点火无法选择模型。",
       remaining_aria: "{0} {1} 剩余",
-      source_passive: "被动", source_active: "主动", read_active: "主动查询于 {0}", read_passive: "被动读取于 {0}", unread: "读不到", unread_sign_in: "登录失效",
+      source_passive: "被动", source_active: "主动", read_active: "主动查询于 {0}", read_passive: "被动读取于 {0}", unread: "读不到", unread_sign_in: "登录失效", agy_usage_denied: "额度查询被拒绝，不代表无法聊天",
       no_accounts: "没有可监控的 {0} 凭证。",
       first_query: "CPA 启动约 20 秒后开始第一次查询。",
       refresh: "刷新", refreshed: "已刷新 {0}",
@@ -393,7 +393,7 @@
       notify_error: "The notification settings are invalid, so the channel is off: {0}",
       no_models_key: "No model list API key is set, so ignition cannot pick a model.",
       remaining_aria: "{0} {1} remaining",
-      source_passive: "passive", source_active: "active", read_active: "actively queried {0}", read_passive: "passively read {0}", unread: "Unreadable", unread_sign_in: "Sign-in expired",
+      source_passive: "passive", source_active: "active", read_active: "actively queried {0}", read_passive: "passively read {0}", unread: "Unreadable", unread_sign_in: "Sign-in expired", agy_usage_denied: "Quota check denied. Chat may still work.",
       no_accounts: "No {0} credentials to monitor.",
       first_query: "The first query runs about 20 seconds after CPA starts.",
       refresh: "Refresh", refreshed: "Refreshed {0}",
@@ -1118,6 +1118,27 @@
     return account.unread || (account.credential_problem ? "sign_in" : account.error ? "unreadable" : "");
   }
 
+  // An Antigravity quota query refused on permission grounds does not
+  // mean chat is unavailable, so the card and the refresh toast say so
+  // instead of showing the raw upstream refusal. A suspended account
+  // (sign_in) keeps its own wording; its error carries the suspension
+  // evidence, which never matches here. The same refusal reported
+  // twice in one message shows once; other parts stay.
+  function agyQuotaHint(message) {
+    if (typeof message !== "string") return "";
+    var refused = function (part) {
+      var lower = part.toLowerCase();
+      if (/tos_violation|account.*(disabled|suspended|deactivated)|disabled in this account/.test(lower)) return false;
+      return lower.includes("permission_denied") || lower.includes("does not have permission") ||
+        lower.includes("not eligible") || lower.includes("ineligible");
+    };
+    if (!refused(message)) return "";
+    var parts = message.split("；").map(function (part) {
+      return refused(part) ? translate("agy_usage_denied") : part;
+    });
+    return Array.from(new Set(parts)).join("；");
+  }
+
   // ---- Account order ----
 
   // Cards follow account_order, a list of credential file names, the key
@@ -1383,8 +1404,9 @@
       var unread = accountUnread(account);
       var card = el("div", { class: "card account", "data-account": account.name });
       var pooledAccount = counts[account.provider] > 1, weight = accountWeight(account);
+      var errorHint = account.provider === "antigravity" ? agyQuotaHint : null;
       var refresh = el("button", { type: "button", class: "btn btn-ghost btn-sm no-snapshot", text: translate("refresh"), onclick: function () {
-        runAction(refresh, API + "/refresh", { auth_index: account.auth_index }, translate("refreshed", account.title));
+        runAction(refresh, API + "/refresh", { auth_index: account.auth_index }, translate("refreshed", account.title), errorHint);
       } });
       card.appendChild(el("div", { class: "account-head" }, [
         el("span", { class: "type-badge type-" + account.provider }, maskedNodes(account.title).concat(
@@ -1396,7 +1418,9 @@
       // instead of disappearing; its last windows, if any, stay below.
       if (unread) {
         var reason = translate(unread === "sign_in" ? "unread_sign_in" : "unread");
-        card.appendChild(el("div", { class: "error-text" }, maskedNodes(account.error ? reason + "：" + account.error : reason)));
+        var hint = unread === "unreadable" && errorHint && errorHint(account.error);
+        card.appendChild(el("div", { class: "error-text", title: hint && !masked ? account.error : null },
+          maskedNodes(hint || (account.error ? reason + "：" + account.error : reason))));
       }
       groups.forEach(function (group) {
         var block = el("div", { class: "quota-group" });
@@ -2211,11 +2235,12 @@
     });
   }
 
-  function runAction(button, path, body, success) {
+  function runAction(button, path, body, success, errorHint) {
     button.disabled = true;
     return api("POST", path, body).then(function (data) {
       if (data.status) { status = data.status; renderStatus(); }
-      toast(data.ok ? success : translate("failed", data.error));
+      var hint = !data.ok && errorHint && errorHint(data.error);
+      toast(data.ok ? success : hint || translate("failed", data.error));
       loadHistory(true);
     }).catch(function (err) {
       if (err.message !== "unauthorized") toast(translate("failed", err.message));

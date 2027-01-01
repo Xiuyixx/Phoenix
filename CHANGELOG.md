@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.24 - 2027-01-01
+
+借鉴 Magpie 版 Lamplighter v0.10.4 的更新，适配到 CPA 宿主：
+
+- Antigravity 额度查询被权限拒绝（`PERMISSION_DENIED`、无权限、不符合资格）时，额度卡与刷新提示简化为“额度查询被拒绝，不代表无法聊天”，不再显示上游错误原文；同一条消息里重复的拒绝只显示一次，其他错误保留。未打码时悬停卡片提示可查看错误原文。账号停用/登录失效仍显示原有“登录失效”提示，不受影响。上游识别的是 Magpie agy-cli 的 servedIneligible 文案，Phoenix 按 CPA 查询的权限拒绝形态识别。
+
 ## 0.1.23 - 2027-01-01
 
 借鉴 Magpie 版 Lamplighter v0.1.27 与 v0.10.2、v0.10.3 的更新，适配到 CPA 宿主；v0.10.1 经核对 Phoenix 无同类误报面，未移植：
