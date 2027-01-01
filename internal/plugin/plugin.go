@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -235,6 +236,7 @@ func managementRegistration() map[string]any {
 		"routes": []route{
 			{Method: http.MethodGet, Path: apiBase + "/status", Description: "Phoenix status"},
 			{Method: http.MethodGet, Path: apiBase + "/history", Description: "Phoenix quota history"},
+			{Method: http.MethodGet, Path: apiBase + "/resets", Description: "Third-party reset schedules and history"},
 			{Method: http.MethodPost, Path: apiBase + "/refresh", Description: "Query quota now"},
 			{Method: http.MethodPost, Path: apiBase + "/reset", Description: "Reset one Codex credential with a reset credit now"},
 			{Method: http.MethodPost, Path: apiBase + "/ignite", Description: "Ignite one quota window now"},
@@ -296,6 +298,25 @@ func (p *Plugin) handleManagement(req pluginapi.ManagementRequest) pluginapi.Man
 			return errorResponse(http.StatusInternalServerError, err)
 		}
 		return jsonResponse(http.StatusOK, resp)
+	case "GET " + apiBase + "/resets":
+		// Browsing the reset card reads the two public sites in this
+		// request, cached and rate-limited in the engine; it does not
+		// depend on the forwarding switches and touches no dedupe
+		// state. ManagementRequest carries no context, so the engine
+		// bounds the read by the request timeout and plugin stop.
+		page, err := strconv.Atoi(req.Query.Get("page"))
+		if err != nil || page < 1 {
+			return errorResponse(http.StatusBadRequest, errors.New("page 必须为正整数"))
+		}
+		data, err := p.engine.ResetPage(context.Background(), req.Query.Get("source"), page)
+		switch {
+		case errors.Is(err, engine.ErrResetSource):
+			return errorResponse(http.StatusBadRequest, err)
+		case err != nil:
+			return errorResponse(http.StatusBadGateway, errors.New("暂时无法读取重置记录"))
+		default:
+			return jsonResponse(http.StatusOK, data)
+		}
 	case "POST " + apiBase + "/refresh":
 		return actionResponse(p.engine.Refresh(strings.TrimSpace(body.AuthIndex)), p)
 	case "POST " + apiBase + "/reset":

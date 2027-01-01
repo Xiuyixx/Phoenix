@@ -74,7 +74,7 @@ func TestManagementRoutesAndPage(t *testing.T) {
 		Resources []struct{ Path, Menu string }   `json:"resources"`
 	}
 	json.Unmarshal(result(t, p.Handle("management.register", nil)), &reg)
-	if len(reg.Routes) != 9 || reg.Resources[0].Path != "/page" || reg.Resources[0].Menu != "Phoenix" {
+	if len(reg.Routes) != 10 || reg.Resources[0].Path != "/page" || reg.Resources[0].Menu != "Phoenix" {
 		t.Fatalf("registration %+v", reg)
 	}
 
@@ -109,6 +109,23 @@ func TestManagementRoutesAndPage(t *testing.T) {
 	json.Unmarshal(resp.Body, &history)
 	if resp.StatusCode != 200 || history.Bucket != 900 {
 		t.Fatalf("history %d %s", resp.StatusCode, resp.Body)
+	}
+
+	// The resets route validates its query before reading either site:
+	// an unknown source or a page that is not a positive integer is a
+	// 400, and no request leaves the plugin.
+	for _, query := range []map[string][]string{
+		{"source": {"other"}, "page": {"1"}},
+		{"source": {"codex"}, "page": {"-1"}},
+		{"source": {"agy"}, "page": {"0"}},
+		{"source": {"agy"}},
+		{"page": {"1"}},
+	} {
+		req, _ = json.Marshal(pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/phoenix/resets", Query: query})
+		json.Unmarshal(result(t, p.Handle("management.handle", req)), &resp)
+		if resp.StatusCode != 400 {
+			t.Fatalf("resets %v: %d %s", query, resp.StatusCode, resp.Body)
+		}
 	}
 
 	for _, path := range []string{"refresh", "check-update"} {

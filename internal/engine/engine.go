@@ -111,6 +111,8 @@ type Engine struct {
 	nextModels map[string]string
 	// latest is the latest release when it is newer than this version.
 	latest release.Release
+	// 各站点独立缓存管理页面的重置记录，不读写通知状态。
+	resetPages map[string]*resetPages
 	// releaseMu is held while the latest release is read, and guards
 	// releaseTried and releaseAt, when a read was last tried and when one last
 	// succeeded.
@@ -182,8 +184,12 @@ func New(opts Options) *Engine {
 	}
 	cfg := config.Default()
 	e := &Engine{
-		host:            opts.Host,
-		version:         opts.Version,
+		host:    opts.Host,
+		version: opts.Version,
+		resetPages: map[string]*resetPages{
+			"codex": newResetPages(notify.DidCodexReset),
+			"agy":   newResetPages(notify.AgyReset),
+		},
 		defaultDataDir:  opts.DataDir,
 		hostConfigPath:  opts.HostConfigPath,
 		now:             now,

@@ -238,6 +238,13 @@
       ev_window_left: "{0} · 剩余 {1}", ev_window_next: "{0} · 剩余 {1} · 下次重置 {2}", ev_window_due: "{0} · 剩余 {1} · {2} 重置",
       ev_limited_until: "{0} · 限流到 {1}", ev_ignite_paused_note: "{0} · 点火已暂停", ev_ignite_paused_until: "{0} · 点火暂停到 {1}", ev_appeal: "申诉", ev_source_ignite: "点火时确认", ev_source_query: "额度查询时确认",
       ev_show_5h: "显示 5 小时重置", ev_show_5h_count: "显示 5 小时重置（{0}）",
+      resets: "重置", reset_source: "重置来源", reset_all: "全部", reset_time: "时间", reset_scope: "重置范围", reset_confidence: "置信度",
+      resets_hint: "来自 Did Codex Reset 和 Agy Reset，不代表你的账号已重置。",
+      reset_pending_state: "待重置", reset_completed_state: "已重置", reset_credited: "已到账", reset_credit_due: "待到账", reset_elapsed_state: "已过期未确认", reset_unknown_state: "未确认",
+      reset_by: "{0} 前", reset_due: "还有 {0}", reset_opens: "距窗口开始 {0}", reset_closes: "距窗口结束 {0}",
+      reset_posted: "{0} 发布", reset_details: "详情", reset_post: "查看原帖",
+      reset_more: "显示更多", reset_none: "暂无重置记录", reset_error: "{0} 加载失败，请稍后重试。",
+      retry: "重试", bad_response: "服务返回的不是 Phoenix 的数据",
       no_events: "暂无事件", collapse: "收起", show_more: "显示更多（共 {0} 条）",
       failed: "失败：{0}",
       range_h: "{0} 小时", range_d: "{0} 天", range_mo: "{0} 个月",
@@ -246,8 +253,8 @@
       total: "合计", total_suffix: " 合计", estimated_suffix: "（估算）", more_accounts: "　… 另 {0} 个账号",
       pooled_note: "{0} 个账号合计，阴影为账号间的最低到最高",
       stat_total: "合计", stat_current: "当前", stat_pace: "匀速", stat_diff: "差值", stat_to_reset: "距重置",
-      projected_5h: "按当前速度", projected_7d: "按本周期日均",
-      legend_projection_5h: "按当前速度的延长线", legend_projection_7d: "按本周期日均的延长线", legend_hatch: "无数据或尚未到来",
+      projected_5h: "按当前速度", projected_7d: "按加权日均预测",
+      legend_projection_5h: "按当前速度的延长线", legend_projection_7d: "加权日均预测线", legend_hatch: "无数据或尚未到来",
       detail_aria: "{0} 剩余百分比",
       detail_keys: "按左右方向键查看各时刻的数值",
       passive_sample: "（被动）", active_sample: "（主动）",
@@ -436,6 +443,13 @@
       ev_window_left: "{0} · {1} left", ev_window_next: "{0} · {1} left · next reset {2}", ev_window_due: "{0} · {1} left · resets {2}",
       ev_limited_until: "{0} · limited until {1}", ev_ignite_paused_note: "{0} · ignition paused", ev_ignite_paused_until: "{0} · ignition paused until {1}", ev_appeal: "Appeal", ev_source_ignite: "Confirmed by ignition", ev_source_query: "Confirmed by a quota query",
       ev_show_5h: "Show 5-hour resets", ev_show_5h_count: "Show 5-hour resets ({0})",
+      resets: "Resets", reset_source: "Reset source", reset_all: "All", reset_time: "Time", reset_scope: "Scope", reset_confidence: "Confidence",
+      resets_hint: "Did Codex Reset and Agy Reset report public signals, not the status of your account.",
+      reset_pending_state: "Scheduled", reset_completed_state: "Completed", reset_credited: "Credited", reset_credit_due: "Scheduled", reset_elapsed_state: "Expired, unconfirmed", reset_unknown_state: "Unconfirmed",
+      reset_by: "By {0}", reset_due: "In {0}", reset_opens: "Opens in {0}", reset_closes: "Ends in {0}",
+      reset_posted: "{0} (posted)", reset_details: "Details", reset_post: "Original post",
+      reset_more: "Show more", reset_none: "No resets yet", reset_error: "Could not load {0}. Try again later.",
+      retry: "Retry", bad_response: "The server did not answer with Phoenix data",
       no_events: "No events yet", collapse: "Show less", show_more: "Show more ({0} in total)",
       failed: "Failed: {0}",
       range_h: "{0}h", range_d: "{0}d", range_mo: "{0} month",
@@ -444,8 +458,8 @@
       total: "Total", total_suffix: " total", estimated_suffix: " (estimated)", more_accounts: "　… {0} more accounts",
       pooled_note: "Total of {0} accounts; the shade spans the lowest to the highest account",
       stat_total: "Total", stat_current: "Now", stat_pace: "Even pace", stat_diff: "Difference", stat_to_reset: "Until reset",
-      projected_5h: "At the current rate", projected_7d: "At this cycle's daily average",
-      legend_projection_5h: "Projection at the current rate", legend_projection_7d: "Projection at this cycle's daily average", legend_hatch: "No data, or not yet",
+      projected_5h: "At the current rate", projected_7d: "At the weighted daily rate",
+      legend_projection_5h: "Projection at the current rate", legend_projection_7d: "Projection at the weighted daily rate", legend_hatch: "No data, or not yet",
       detail_aria: "{0} remaining percent",
       detail_keys: "Use the left and right arrow keys to step through the values",
       passive_sample: " (passive)", active_sample: " (active)",
@@ -1386,7 +1400,8 @@
       }
       groups.forEach(function (group) {
         var block = el("div", { class: "quota-group" });
-        if (group.source_label && group.source_label !== providerTitle(account.provider)) {
+        // A title only tells the groups shown on this card apart.
+        if (groups.length > 1 && group.source_label && group.source_label !== providerTitle(account.provider)) {
           block.appendChild(el("div", { class: "group-title", text: group.source_label }));
         }
         (group.windows || []).forEach(function (w) { block.appendChild(quotaRow(group, w, meterIndex++, index)); });
@@ -1887,6 +1902,191 @@
     return marks;
   }
 
+  // ---- 第三方重置信号 ----
+
+  var resetFeeds = [
+    { source: "codex", product: "Codex", site: "Did Codex Reset", pages: [] },
+    { source: "agy", product: "Antigravity", site: "Agy Reset", pages: [] }
+  ];
+  var resetFilter = "all", resetLimit = 5, resetOpen = new Set(), resetDrawn = "";
+
+  // 上游新增记录时页码会移动。先按站内信号 ID 去重，再合并同一排期的不同帖子。
+  // 各站点独立处理，时间和范围恰好相同的两个服务不能合并。
+  function resetRows(feed, now, pages) {
+    var signals = new Map(), events = new Map();
+    (pages || feed.pages).forEach(function (page) {
+      page.items.forEach(function (r) {
+        var prev = signals.get(r.id);
+        if (!prev || (r.version || 1) > (prev.version || 1)) signals.set(r.id, r);
+      });
+    });
+    signals.forEach(function (r) {
+      var key = r.schedule || "id:" + r.id, prev = events.get(key);
+      if (prev && +parseTime(prev.announced) >= +parseTime(r.announced)) return;
+      events.set(key, r);
+    });
+    var rows = [];
+    events.forEach(function (r, key) {
+      var start = parseTime(r.start), end = parseTime(r.end) || start, state = r.state;
+      // 窗口结束不是完成信号。等待站点确认期间不显示“已重置”。
+      if (state === "pending" && end && +end <= now) state = "elapsed";
+      rows.push({ item: r, key: feed.source + "/" + key, site: feed.site, product: feed.product,
+        state: state, pending: state === "pending", at: +(start || parseTime(r.announced)) });
+    });
+    return rows;
+  }
+
+  function resetOrder(a, b) {
+    if (a.pending !== b.pending) return a.pending ? -1 : 1;
+    return a.pending ? (a.at || Infinity) - (b.at || Infinity) : b.at - a.at;
+  }
+
+  function resetStamp(t, now) {
+    if (!t) return "—";
+    var year = shifted(t).getUTCFullYear();
+    return (year === shifted(new Date(now)).getUTCFullYear() ? "" : year + "/") + fmtDateTime(t);
+  }
+
+  function resetTime(row, now) {
+    var r = row.item, start = parseTime(r.start), end = parseTime(r.end), announced = parseTime(r.announced);
+    var label = resetStamp(start, now), until = start, hint = "reset_due";
+    if (!start) label = announced ? translate("reset_posted", resetStamp(announced, now)) : "—";
+    if (r.deadline && end) {
+      label = translate("reset_by", resetStamp(end, now));
+      until = end;
+    } else if (start && end > start) {
+      label += " ～ " + resetStamp(end, now);
+      hint = now < +start ? "reset_opens" : "reset_closes";
+      until = now < +start ? start : end;
+    }
+    var left = row.pending && until && +until > now ? +until - now : 0;
+    return { label: label, note: left ? translate(hint, left < 60000 ? "<1m" : fmtCountdown(left)) : "" };
+  }
+
+  function appendReset(body, row, now) {
+    var r = row.item, timing = resetTime(row, now), expanded = resetOpen.has(row.key);
+    var style = row.pending ? "warning" : row.state === "completed" ? "success" : "muted";
+    var label = "reset_" + row.state + "_state";
+    if (r.banked && row.pending) label = "reset_credit_due";
+    if (r.banked && row.state === "completed") label = "reset_credited";
+    var links = el("div", { class: "reset-links" });
+    var url = localized(r.details);
+    if (r.announced) links.appendChild(el("span", { text: translate("reset_posted", resetStamp(parseTime(r.announced), now)) }));
+    links.appendChild(url ? el("a", { class: "event-link", href: url, target: "_blank", rel: "noopener noreferrer", text: row.site }) : el("span", { text: row.site }));
+    if (r.post) links.appendChild(el("a", { class: "event-link", href: r.post, target: "_blank", rel: "noopener noreferrer", text: translate("reset_post") }));
+    var detail = el("tr", { class: "reset-detail", hidden: !expanded }, [el("td", { colspan: "6" }, [
+      links, r.text ? el("div", { class: "reset-original", text: r.text }) : null
+    ])]);
+    var action = el("button", { type: "button", class: "btn btn-sm btn-ghost", "aria-expanded": String(expanded),
+      text: translate(expanded ? "collapse" : "reset_details"), onclick: function () {
+        detail.hidden = !detail.hidden;
+        if (detail.hidden) resetOpen.delete(row.key); else resetOpen.add(row.key);
+        action.setAttribute("aria-expanded", String(!detail.hidden));
+        action.textContent = translate(detail.hidden ? "reset_details" : "collapse");
+      } });
+    body.appendChild(el("tr", { class: "reset-row" }, [
+      el("td", { class: "reset-when" }, [timing.label, el("div", { class: "reset-countdown", text: timing.note })]),
+      el("td", { class: "reset-state" }, [badge(style, translate(label))]),
+      el("td", { class: "reset-service", text: row.product }),
+      el("td", { class: "reset-scope", text: localized(r.scope) }),
+      el("td", { class: "reset-confidence num" }, [el("span", { text: translate("reset_confidence") + " " }), pct(r.confidence == null ? null : r.confidence * 100)]),
+      el("td", { class: "actions" }, [action])
+    ]));
+    body.appendChild(detail);
+  }
+
+  function loadResetPage(feed, page) {
+    feed.loading = true;
+    feed.failed = false;
+    return api("GET", API + "/resets?source=" + feed.source + "&page=" + page, undefined, 30000).then(function (data) {
+      if (!Array.isArray(data.items) || typeof data.more !== "boolean") throw new Error(translate("bad_response"));
+      if (page === 1) {
+        feed.due = Date.now() + (data.fresh_for || 300) * 1000;
+        delete data.fresh_for;
+        // 页码可能已移动。重读时单独保留上次展开的记录，不把两次读取混排。
+        if (JSON.stringify(feed.pages[0]) !== JSON.stringify(data)) {
+          if (!feed.previous && feed.pages.length > 1) feed.previous = feed.pages;
+          feed.pages = [];
+        }
+      }
+      feed.pages[page - 1] = data;
+    }).catch(function () {
+      feed.failed = true;
+      feed.retry = Date.now() + 300000;
+    }).then(function () {
+      feed.loading = false;
+      updateResets();
+    });
+  }
+
+  // 每个来源先取一页。上游将待重置排期放在最前，它们不占历史条数。
+  function nextResetPage(feed, entries, limit, now) {
+    if (!feed.pages.length || now >= feed.due) return 1;
+    var last = feed.pages[feed.pages.length - 1];
+    if (last.more && entries.filter(function (row) { return !row.pending; }).length < limit) return feed.pages.length + 1;
+    return 0;
+  }
+
+  function resetMessage(failed, loading, empty) {
+    var message = $("reset-message");
+    // 两个站点独立刷新。保留各自的“重试”按钮，避免另一站点的进度变化移走焦点。
+    if (message.resetLang !== lang) {
+      message.resetLang = lang;
+      clear(message);
+      resetFeeds.forEach(function (feed) {
+        feed.alert = el("div", { class: "error-text" }, [translate("reset_error", feed.site),
+          el("button", { class: "btn btn-ghost btn-sm", type: "button", text: translate("retry"), onclick: function () {
+            feed.failed = false;
+            updateResets();
+          } })]);
+        message.appendChild(feed.alert);
+      });
+      message.progress = el("div");
+      message.appendChild(message.progress);
+    }
+    resetFeeds.forEach(function (feed) { feed.alert.hidden = !failed.includes(feed); });
+    var text = loading ? translate("loading") : empty && !failed.length ? translate("reset_none") : "";
+    message.progress.className = empty ? "empty" : "hint";
+    message.progress.hidden = !text;
+    if (message.progress.textContent !== text) message.progress.textContent = text;
+  }
+
+  // 切换筛选时，尚未返回的请求只更新自己的来源。
+  function updateResets() {
+    if (!status || $("app").hidden || $("view-quota").hidden || document.hidden) return;
+    var now = Date.now(), rows = [], more = false, loading = false, failed = [];
+    resetFeeds.forEach(function (feed) {
+      if (resetFilter !== "all" && feed.source !== resetFilter) return;
+      var entries = resetRows(feed, now), last = feed.pages[feed.pages.length - 1];
+      var need = nextResetPage(feed, entries, resetLimit, now);
+      if (need && !feed.loading && (!feed.failed || now >= feed.retry)) loadResetPage(feed, need);
+      if (!need) feed.previous = null;
+      rows = rows.concat(feed.previous ? resetRows(feed, now, feed.previous) : entries);
+      if (feed.failed && need) failed.push(feed);
+      else if (last && last.more) more = true;
+      if (feed.loading) loading = true;
+    });
+    rows.sort(resetOrder);
+    var limit = rows.filter(function (r) { return r.pending; }).length + resetLimit;
+    $("reset-more").hidden = rows.length <= limit && !more;
+    $("reset-more").setAttribute("aria-disabled", String(loading));
+    $("reset-collapse").hidden = resetLimit === 5;
+    resetMessage(failed, loading, !rows.length);
+    var visible = rows.slice(0, limit), body = $("reset-rows");
+    $("reset-table").hidden = !visible.length;
+    // 状态轮询只更新倒计时，避免打断阅读、选取原文和键盘操作。
+    var stamp = JSON.stringify([lang, offsetSeconds(), shifted(new Date(now)).getUTCFullYear(), visible]);
+    if (stamp === resetDrawn) {
+      body.querySelectorAll(".reset-countdown").forEach(function (node, i) {
+        if (visible[i].pending) node.textContent = resetTime(visible[i], now).note;
+      });
+      return;
+    }
+    resetDrawn = stamp;
+    clear(body);
+    visible.forEach(function (row) { appendReset(body, row, now); });
+  }
+
   function renderEvents() {
     var list = $("events");
     clear(list);
@@ -1997,6 +2197,7 @@
     renderAccounts();
     renderTargets();
     renderIgnitionSlots();
+    updateResets();
     renderEvents();
     renderLanguageNote();
     renderMcp();
@@ -3105,32 +3306,34 @@
     return { rate: recentSlope(pts), held: held };
   }
 
-  // The rate of a 7-day window, in points per second: what this cycle has
-  // used so far, from its lowest reading (cycleFloor), over the time since it
-  // began, its reset less the window. The hours without use count too, so
-  // the rate follows the daily rhythm of use rather than its latest hours.
+  // Match weeklyRate in mcp.go using the latest reading, not an estimate
+  // or a minimum that may belong to a previous cycle. The even pace gets
+  // up to one day of weight to temper an early burst, never to raise a low
+  // rate. Average the individual rates before returning a slope per second.
   // A pooled row averages the rates of its accounts by their weights, each
   // from its own reset, over the accounts with a cycle under way and a
   // sample in it. Null when there is none.
   function cycleRate(row, now) {
     var length = WINDOW_SECONDS[historyWindow], sum = 0, total = 0;
     (row.children || [row]).forEach(function (r) {
-      var start = r.reset - length, low = r.floor[r.floor.length - 1];
-      if (!low || !r.reset || start >= now || r.reset <= now || low[0] < start) return;
-      sum += r.weight * (100 - low[1]) / (now - start);
+      var last = r.samples[r.samples.length - 1], start = r.reset - length;
+      if (!last || !r.reset || start >= now || r.reset <= now || last[0] < start) return;
+      var elapsedHours = (now - start) / 3600, used = 100 - last[1], referenceDays = last[1] / 100;
+      var adjusted = (used + (100 / 7) * referenceDays) / (elapsedHours + 24 * referenceDays);
+      sum += r.weight * Math.min(used / elapsedHours, adjusted);
       total += r.weight;
     });
-    return total ? -sum / total : null;
+    return total ? -sum / total / 3600 : null;
   }
 
   // The projection: from the latest value along the rate of use until the
   // quota runs out (out) or the window resets, with what is left then
-  // (left). A 5-hour window keeps its current rate; a 7-day window, whose
-  // use comes in daily bursts, takes the rate of its cycle so far. A rate
-  // that does not fall stays level. It starts (t0) where the line of samples
-  // ends, now; for a 5-hour window whose rate does not yet hold the latest
-  // value until now, at the latest sample, so the line does not level off
-  // before a projection that still falls. Null without a reset ahead on the
+  // (left). A 5-hour window keeps its current rate; a 7-day window uses
+  // the weighted daily rate. A rate that does not fall stays level.
+  // The projection starts (t0) at the end of the line of samples, normally
+  // now. For a 5-hour window whose rate does not yet hold the latest value
+  // until now, it starts at the latest sample, so the line does not level
+  // off before a projection that still falls. Null without a reset ahead on the
   // axis, without current data, with nothing left, without a rate, or for
   // a total whose latest value is estimated.
   function projection(row, g, lastRun, limit) {
@@ -5032,6 +5235,7 @@
     pressSegment("view-buttons", settings ? "settings" : "quota", bounce);
     try { localStorage.setItem(VIEW_STORE, settings ? "settings" : "quota"); } catch (err) {}
     if (!settings && history && status) renderChart();
+    if (!settings && status) updateResets();
   }
   $("view-buttons").addEventListener("click", function (e) {
     var button = e.target.closest(".seg");
@@ -5047,6 +5251,21 @@
       e.target.blur();
     }
   });
+  $("reset-filter").addEventListener("click", function (e) {
+    var button = e.target.closest(".seg");
+    if (!button || button.getAttribute("aria-pressed") === "true") return;
+    resetFilter = button.getAttribute("data-value");
+    pressSegment("reset-filter", resetFilter, true);
+    resetLimit = 5;
+    updateResets();
+  });
+  $("reset-more").addEventListener("click", function () {
+    if (this.getAttribute("aria-disabled") === "true") return;
+    resetLimit += 10;
+    updateResets();
+  });
+  $("reset-collapse").addEventListener("click", function () { resetLimit = 5; updateResets(); });
+  document.addEventListener("visibilitychange", updateResets);
   $("events-more").addEventListener("click", function () { eventsExpanded = !eventsExpanded; renderEvents(); });
   $("events-5h").addEventListener("change", function (e) {
     showFiveHourResets = e.target.checked;

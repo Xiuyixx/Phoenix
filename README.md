@@ -6,13 +6,14 @@
 
 Phoenix 是一个面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的原生插件，围绕 Codex、Claude 与 Antigravity 订阅凭证提供额度状态、账号错误通知、自动点火、自动重置以及管理页面操作入口。Kimi 与 Grok 在服务列表中标记为不支持，不参与轮询与点火。
 
-当前版本：`0.1.22`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
+当前版本：`0.1.23`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
 
 ## 目录
 
 - [快速安装](#快速安装)
 - [主要功能](#主要功能)
   - [额度与账号状态](#额度与账号状态)
+  - [重置排期与历史](#重置排期与历史)
   - [通知](#通知)
   - [自动点火](#自动点火)
   - [自动重置](#自动重置)
@@ -48,12 +49,12 @@ uname -m
 - `x86_64` → `amd64`。
 - `aarch64` 或 `arm64` → `arm64`。
 
-打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.22`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
+打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.23`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
 
 Linux amd64 示例：
 
 ```bash
-VERSION=0.1.22
+VERSION=0.1.23
 mkdir -p /tmp/phoenix-$VERSION
 cd /tmp/phoenix-$VERSION
 curl -fL -o phoenix.zip "https://github.com/Xiuyixx/Phoenix/releases/download/v$VERSION/phoenix_${VERSION}_linux_amd64.zip"
@@ -71,7 +72,7 @@ unzip -o phoenix.zip
 Windows 使用 PowerShell 校验：
 
 ```powershell
-$version = "0.1.22"
+$version = "0.1.23"
 $file = "phoenix_${version}_windows_amd64.zip"
 (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
 Get-Content "${file}.sha256"
@@ -168,6 +169,12 @@ Phoenix 通过主动轮询（默认每 300 秒）与被动接收 CPA 的 usage �
 
 各服务的额度请求地址、窗口识别与被动数据规则见 [架构文档](docs/architecture.md#额度获取)。
 
+### 重置排期与历史
+
+额度页在“额度变化”图表和事件列表之间有“重置”卡片，汇总 [Did Codex Reset](https://didcodexreset.com/zh.html) 与 [Agy Reset](https://agyreset.com/zh) 发布的重置排期和历史记录：待重置排期置顶，可按来源（全部 / Codex / Antigravity）筛选，默认显示最近 5 条历史，可继续翻页；详情显示来源原文和链接。时间按页面时区显示，区分准确时刻、整段窗口和截止时间，窗口到期不自动判定为重置完成；只有公告时间时标注“发布”。这些第三方信号不代表你的账号已经重置。
+
+查看排期和历史不要求开启通知转发：打开额度页时，即使两个转发开关都关闭，插件也会向两个站点查询记录，不发送账号信息；各站点独立缓存 5 分钟，页面查询每站每小时最多 36 次。浏览不开启推送，也不改变转发的去重状态。
+
 ### 通知
 
 通知按 Bark → Telegram → webhook 的顺序扇出，同时发送到所有已配置的渠道；三个渠道都没配时推送关闭。当前通知场景包括：
@@ -251,7 +258,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | `ignition.failure_retry_seconds` | 点火瞬时失败后的重试间隔（秒），默认 `300`，最长 `86400`（一天）；`ignition.post_success_hold_seconds`（点火成功后的保持秒数）同样最长一天。 |
 | `ignition.max_transient_failures` | 点火熔断前的瞬时失败上限，默认 `3`。 |
 | `providers.<服务>.monitor` / `.ignite` / `.model` / `.groups` | 每服务的监控开关、自动点火开关、点火模型与点火额度组。Codex 与 Claude 默认点火开启，Antigravity 默认关闭、开启后默认只点 `Gemini` 组；Kimi 与 Grok 不点火。 |
-| `codex_reset_updates` / `agy_reset_updates` | Did Codex Reset / Agy Reset 转发：`enabled`（默认关闭）、`poll_seconds`（默认 `300`）、`notify_current_pending`。 |
+| `codex_reset_updates` / `agy_reset_updates` | Did Codex Reset / Agy Reset 转发：`enabled`（默认关闭）、`poll_seconds`（默认 `300`）、`notify_current_pending`。开关只控制后台转发；打开额度页时，即使两个开关都关闭，插件也会向两个站点查询重置排期和历史记录。 |
 | `history_retention_days` | 额度历史保留天数，默认 `40`。 |
 | `data_dir` | 状态和历史目录，默认插件目录下的 `data/phoenix`。 |
 | `account_weights` / `account_order` | 账号权重与账号顺序（设置页拖动排序后保存）。 |
@@ -262,6 +269,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 ## 安全与运行边界
 
 - 不要把 Bot Token、access token、完整凭证 JSON 或 CPA 管理密钥提交到 Git。
+- 插件连接的外部地址包括 `didcodexreset.com` 和 `agyreset.com`（打开额度页查看重置排期与历史，或开启相应站点的通知转发时），请求不带账号信息。
 - 自动重置会消耗真实 reset credit。建议先使用测试账号，并保持 `weekly_only: true`。
 - reset credit 接口是上游非官方接口，接口字段或策略变化可能导致流程失败，需要根据 CPA 日志处理。
 - 点火会发送真实模型请求并开始新的 5 小时窗口，首次部署建议先把 `ignition.enabled` 设为 `false`，确认额度、被动数据、页面和通知正常后再开启。
