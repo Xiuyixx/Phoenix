@@ -74,7 +74,7 @@ func TestManagementRoutesAndPage(t *testing.T) {
 		Resources []struct{ Path, Menu string }   `json:"resources"`
 	}
 	json.Unmarshal(result(t, p.Handle("management.register", nil)), &reg)
-	if len(reg.Routes) != 10 || reg.Resources[0].Path != "/page" || reg.Resources[0].Menu != "Phoenix" {
+	if len(reg.Routes) != 11 || reg.Resources[0].Path != "/page" || reg.Resources[0].Menu != "Phoenix" {
 		t.Fatalf("registration %+v", reg)
 	}
 
@@ -126,6 +126,12 @@ func TestManagementRoutesAndPage(t *testing.T) {
 		if resp.StatusCode != 400 {
 			t.Fatalf("resets %v: %d %s", query, resp.StatusCode, resp.Body)
 		}
+	}
+
+	req, _ = json.Marshal(pluginapi.ManagementRequest{Method: "GET", Path: "/v0/management/phoenix/reset-observations"})
+	json.Unmarshal(result(t, p.Handle("management.handle", req)), &resp)
+	if resp.StatusCode != 200 || strings.TrimSpace(string(resp.Body)) != "[]" {
+		t.Fatalf("empty observations: %d %s", resp.StatusCode, resp.Body)
 	}
 
 	for _, path := range []string{"refresh", "check-update"} {

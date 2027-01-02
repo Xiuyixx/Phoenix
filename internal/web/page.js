@@ -238,8 +238,9 @@
       ev_window_left: "{0} · 剩余 {1}", ev_window_next: "{0} · 剩余 {1} · 下次重置 {2}", ev_window_due: "{0} · 剩余 {1} · {2} 重置",
       ev_limited_until: "{0} · 限流到 {1}", ev_ignite_paused_note: "{0} · 点火已暂停", ev_ignite_paused_until: "{0} · 点火暂停到 {1}", ev_appeal: "申诉", ev_source_ignite: "点火时确认", ev_source_query: "额度查询时确认",
       ev_show_5h: "显示 5 小时重置", ev_show_5h_count: "显示 5 小时重置（{0}）",
-      resets: "重置", reset_source: "重置来源", reset_all: "全部", reset_time: "时间", reset_scope: "重置范围", reset_confidence: "置信度",
-      resets_hint: "来自 Did Codex Reset 和 Agy Reset，不代表你的账号已重置。",
+      resets: "重置", reset_source: "重置来源", reset_all: "全部", reset_preview: "预告时间", reset_announcement: "公告时间", reset_time: "重置时间", reset_observed: "账号实测", reset_scope: "重置范围", reset_confidence: "置信度",
+      resets_hint: "重置时间来自 Did Codex Reset 和 Agy Reset。账号实测为首次读到提前恢复的时间，不代表全局重置。",
+      reset_local_state: "仅账号实测", reset_planned: "预计 {0}", reset_match: "实测记录按服务、范围和相近时间匹配，不能确认由这次公告触发。",
       reset_pending_state: "待重置", reset_completed_state: "已重置", reset_credited: "已到账", reset_credit_due: "待到账", reset_elapsed_state: "已过期未确认", reset_unknown_state: "未确认",
       reset_by: "{0} 前", reset_due: "还有 {0}", reset_opens: "距窗口开始 {0}", reset_closes: "距窗口结束 {0}",
       reset_posted: "{0} 发布", reset_details: "详情", reset_post: "查看原帖",
@@ -443,8 +444,9 @@
       ev_window_left: "{0} · {1} left", ev_window_next: "{0} · {1} left · next reset {2}", ev_window_due: "{0} · {1} left · resets {2}",
       ev_limited_until: "{0} · limited until {1}", ev_ignite_paused_note: "{0} · ignition paused", ev_ignite_paused_until: "{0} · ignition paused until {1}", ev_appeal: "Appeal", ev_source_ignite: "Confirmed by ignition", ev_source_query: "Confirmed by a quota query",
       ev_show_5h: "Show 5-hour resets", ev_show_5h_count: "Show 5-hour resets ({0})",
-      resets: "Resets", reset_source: "Reset source", reset_all: "All", reset_time: "Time", reset_scope: "Scope", reset_confidence: "Confidence",
-      resets_hint: "Did Codex Reset and Agy Reset report public signals, not the status of your account.",
+      resets: "Resets", reset_source: "Reset source", reset_all: "All", reset_preview: "Notice posted", reset_announcement: "Announced", reset_time: "Reset time", reset_observed: "First observed", reset_scope: "Scope", reset_confidence: "Confidence",
+      resets_hint: "Reset times come from Did Codex Reset and Agy Reset. Observations show when an account first recovered early, not proof of a global reset.",
+      reset_local_state: "Observed only", reset_planned: "Expected {0}", reset_match: "Observations are matched by service, scope and time. The announcement may be unrelated.",
       reset_pending_state: "Scheduled", reset_completed_state: "Completed", reset_credited: "Credited", reset_credit_due: "Scheduled", reset_elapsed_state: "Expired, unconfirmed", reset_unknown_state: "Unconfirmed",
       reset_by: "By {0}", reset_due: "In {0}", reset_opens: "Opens in {0}", reset_closes: "Ends in {0}",
       reset_posted: "{0} (posted)", reset_details: "Details", reset_post: "Original post",
@@ -1926,12 +1928,13 @@
     return marks;
   }
 
-  // ---- 第三方重置信号 ----
+  // ---- 重置排期、公告与账号实测 ----
 
   var resetFeeds = [
     { source: "codex", product: "Codex", site: "Did Codex Reset", pages: [] },
     { source: "agy", product: "Antigravity", site: "Agy Reset", pages: [] }
   ];
+  var observations = { items: [], due: 0 };
   var resetFilter = "all", resetLimit = 5, resetOpen = new Set(), resetDrawn = "";
 
   // 上游新增记录时页码会移动。先按站内信号 ID 去重，再合并同一排期的不同帖子。
@@ -1946,7 +1949,7 @@
     });
     signals.forEach(function (r) {
       var key = r.schedule || "id:" + r.id, prev = events.get(key);
-      if (prev && +parseTime(prev.announced) >= +parseTime(r.announced)) return;
+      if (prev && +parseTime(prev.preview || prev.announced) >= +parseTime(r.preview || r.announced)) return;
       events.set(key, r);
     });
     var rows = [];
@@ -1955,9 +1958,68 @@
       // 窗口结束不是完成信号。等待站点确认期间不显示“已重置”。
       if (state === "pending" && end && +end <= now) state = "elapsed";
       rows.push({ item: r, key: feed.source + "/" + key, site: feed.site, product: feed.product,
-        state: state, pending: state === "pending", at: +(start || parseTime(r.announced)) });
+        state: state, pending: state === "pending", at: +(start || parseTime(r.announced || r.preview)), readings: [] });
     });
     return rows;
+  }
+
+  // 时间接近只表示可以放在同一行对照。明确不符的套餐、窗口和模型不能合并。
+  function resetFits(item, account, group, kind) {
+    if (item.banked || item.state !== "completed" || (!item.start && !item.announced)) return false;
+    function matches(values, accept) {
+      return !values || !values.length || values.some(function (v) {
+        v = v.toLowerCase();
+        return v === "all" || v === "unknown" || accept(v);
+      });
+    }
+    return matches(item.windows, function (w) { return w === (kind === "7d" ? "weekly" : "five_hour"); }) &&
+      matches(item.plans, function (p) {
+        var plan = (account.plan || "").toLowerCase();
+        return plan === p || (p === "pro" && plan.startsWith("pro $")) ||
+          ((p === "business" || p === "team") && (plan === "business" || plan === "business premium"));
+      }) && matches(item.models, function (m) {
+        if (m === "all_models") return true;
+        if (group.source_label === "Gemini") return m.includes("gemini");
+        return group.source_label === "Claude / GPT" && (m === "third_party" || /claude|gpt/.test(m));
+      });
+  }
+
+  function attachObservations(feed, rows, items, comparing) {
+    var groups = new Map(), hidden = hiddenGroups(), local = [];
+    (status.accounts || []).forEach(function (a, i) {
+      if (a.provider !== (feed.source === "codex" ? "codex" : "antigravity")) return;
+      (a.groups || []).forEach(function (g) {
+        // 已删除的账号不在状态中；隐藏的组和没有窗口、不读额度的组不对照。
+        if ((g.windows || []).length && !groupHidden(hidden, a.provider, g.source_label)) {
+          groups.set(g.key, { account: a, group: g, index: i });
+        }
+      });
+    });
+    // 服务端已按实测时间升序排列。每次提前恢复只能出现一次，同一窗口两次恢复也不能合并。
+    items.forEach(function (obs) {
+      var meta = groups.get(obs.group);
+      if (!meta) return;
+      var at = obs.at * 1000, a = meta.account, g = meta.group, best, distance = Infinity;
+      function duplicate(row) { return row.readings.some(function (r) { return r.group === obs.group && r.kind === obs.kind; }); }
+      rows.forEach(function (row) {
+        var gap = Math.abs(at - row.at);
+        if (gap <= 3600000 && gap < distance && resetFits(row.item, a, g, obs.kind)) {
+          best = row;
+          distance = gap;
+        }
+      });
+      if (best && duplicate(best)) best = null;
+      if (!best) best = local.find(function (row) { return at - row.at <= 1800000 && !duplicate(row); });
+      if (!best) {
+        best = { item: {}, product: feed.product, state: "local", comparing: comparing, pending: false, at: at, readings: [],
+          key: feed.source + "/local:" + at + ":" + obs.group + ":" + obs.kind };
+        local.push(best);
+      }
+      best.readings.push({ at: at, group: obs.group, kind: obs.kind,
+        name: masked ? accountAlias(meta.index) : a.email || a.name || a.title,
+        scope: (g.source_label ? g.source_label + " · " : "") + translate("quota_" + obs.kind) });
+    });
+    return rows.concat(local);
   }
 
   function resetOrder(a, b) {
@@ -1972,9 +2034,8 @@
   }
 
   function resetTime(row, now) {
-    var r = row.item, start = parseTime(r.start), end = parseTime(r.end), announced = parseTime(r.announced);
+    var r = row.item, start = parseTime(r.start), end = parseTime(r.end);
     var label = resetStamp(start, now), until = start, hint = "reset_due";
-    if (!start) label = announced ? translate("reset_posted", resetStamp(announced, now)) : "—";
     if (r.deadline && end) {
       label = translate("reset_by", resetStamp(end, now));
       until = end;
@@ -1983,6 +2044,7 @@
       hint = now < +start ? "reset_opens" : "reset_closes";
       until = now < +start ? start : end;
     }
+    if (start && row.state !== "completed" && !r.deadline) label = translate("reset_planned", label);
     var left = row.pending && until && +until > now ? +until - now : 0;
     return { label: label, note: left ? translate(hint, left < 60000 ? "<1m" : fmtCountdown(left)) : "" };
   }
@@ -1990,7 +2052,7 @@
   function appendReset(body, row, now) {
     var r = row.item, timing = resetTime(row, now), expanded = resetOpen.has(row.key);
     var style = row.pending ? "warning" : row.state === "completed" ? "success" : "muted";
-    var label = "reset_" + row.state + "_state";
+    var label = row.comparing ? "reset_observed" : "reset_" + row.state + "_state";
     if (r.banked && row.pending) label = "reset_credit_due";
     if (r.banked && row.state === "completed") label = "reset_credited";
     var links = el("div", { class: "reset-links" });
@@ -1998,9 +2060,16 @@
     if (r.announced) links.appendChild(el("span", { text: translate("reset_posted", resetStamp(parseTime(r.announced), now)) }));
     links.appendChild(url ? el("a", { class: "event-link", href: url, target: "_blank", rel: "noopener noreferrer", text: row.site }) : el("span", { text: row.site }));
     if (r.post) links.appendChild(el("a", { class: "event-link", href: r.post, target: "_blank", rel: "noopener noreferrer", text: translate("reset_post") }));
-    var detail = el("tr", { class: "reset-detail", hidden: !expanded }, [el("td", { colspan: "6" }, [
-      links, r.text ? el("div", { class: "reset-original", text: r.text }) : null
-    ])]);
+    var readings = row.readings.map(function (obs) {
+      return el("div", { class: "reset-reading" }, [
+        el("span", { class: "mono", text: resetStamp(new Date(obs.at), now) }),
+        el("span", { text: obs.scope }), el("span", { class: masked ? "" : SENSITIVE, text: obs.name })
+      ]);
+    });
+    var detail = el("tr", { class: "reset-detail", hidden: !expanded }, [el("td", { colspan: "9" }, [
+      row.site ? links : null, r.text ? el("div", { class: "reset-original", text: r.text }) : null,
+      row.site && readings.length ? el("div", { class: "hint", text: translate("reset_match") }) : null
+    ].concat(readings))]);
     var action = el("button", { type: "button", class: "btn btn-sm btn-ghost", "aria-expanded": String(expanded),
       text: translate(expanded ? "collapse" : "reset_details"), onclick: function () {
         detail.hidden = !detail.hidden;
@@ -2008,15 +2077,42 @@
         action.setAttribute("aria-expanded", String(!detail.hidden));
         action.textContent = translate(detail.hidden ? "reset_details" : "collapse");
       } });
+    function timeCell(key, value, note) {
+      return el("td", { class: "reset-when reset-" + key }, [
+        el("span", { class: "reset-caption", text: translate("reset_" + key) }),
+        el("span", { text: value }), key === "time" ? el("div", { class: "reset-countdown", text: note }) : null
+      ]);
+    }
     body.appendChild(el("tr", { class: "reset-row" }, [
-      el("td", { class: "reset-when" }, [timing.label, el("div", { class: "reset-countdown", text: timing.note })]),
+      timeCell("preview", resetStamp(parseTime(r.preview), now)),
+      timeCell("announcement", resetStamp(parseTime(r.announced), now)),
+      timeCell("time", timing.label, timing.note),
+      timeCell("observed", resetStamp(row.readings.length ? new Date(row.readings[0].at) : null, now)),
       el("td", { class: "reset-state" }, [badge(style, translate(label))]),
       el("td", { class: "reset-service", text: row.product }),
-      el("td", { class: "reset-scope", text: localized(r.scope) }),
+      el("td", { class: "reset-scope", text: row.state === "local" ? Array.from(new Set(row.readings.map(function (obs) { return obs.scope; }))).join(" / ") : localized(r.scope) }),
       el("td", { class: "reset-confidence num" }, [el("span", { text: translate("reset_confidence") + " " }), pct(r.confidence == null ? null : r.confidence * 100)]),
       el("td", { class: "actions" }, [action])
     ]));
     body.appendChild(detail);
+  }
+
+  // 本地实测与两个站点独立加载。站点不可用时仍可查看账号的提前重置。
+  function loadObservations() {
+    // 与图表共用分组变更序号。请求期间账号有变化时，丢弃旧结果并重新读取。
+    observations.generation = historyGen;
+    observations.loading = true;
+    observations.failed = false;
+    return api("GET", API + "/reset-observations", undefined, 30000).then(function (data) {
+      if (!Array.isArray(data)) throw new Error(translate("bad_response"));
+      if (observations.generation === historyGen) observations.items = data;
+    }).catch(function () {
+      observations.failed = observations.generation === historyGen;
+    }).then(function () {
+      observations.loading = false;
+      observations.due = Date.now() + 300000;
+      updateResets();
+    });
   }
 
   function loadResetPage(feed, page) {
@@ -2057,10 +2153,11 @@
     if (message.resetLang !== lang) {
       message.resetLang = lang;
       clear(message);
-      resetFeeds.forEach(function (feed) {
-        feed.alert = el("div", { class: "error-text" }, [translate("reset_error", feed.site),
+      resetFeeds.concat(observations).forEach(function (feed) {
+        feed.alert = el("div", { class: "error-text" }, [translate("reset_error", feed.site || translate("reset_observed")),
           el("button", { class: "btn btn-ghost btn-sm", type: "button", text: translate("retry"), onclick: function () {
             feed.failed = false;
+            if (feed === observations) feed.due = 0;
             updateResets();
           } })]);
         message.appendChild(feed.alert);
@@ -2068,7 +2165,7 @@
       message.progress = el("div");
       message.appendChild(message.progress);
     }
-    resetFeeds.forEach(function (feed) { feed.alert.hidden = !failed.includes(feed); });
+    resetFeeds.concat(observations).forEach(function (feed) { feed.alert.hidden = !failed.includes(feed); });
     var text = loading ? translate("loading") : empty && !failed.length ? translate("reset_none") : "";
     message.progress.className = empty ? "empty" : "hint";
     message.progress.hidden = !text;
@@ -2079,13 +2176,17 @@
   function updateResets() {
     if (!status || $("app").hidden || $("view-quota").hidden || document.hidden) return;
     var now = Date.now(), rows = [], more = false, loading = false, failed = [];
+    if (!observations.loading && (observations.generation !== historyGen || now >= observations.due)) loadObservations();
+    if (observations.failed) failed.push(observations);
     resetFeeds.forEach(function (feed) {
       if (resetFilter !== "all" && feed.source !== resetFilter) return;
       var entries = resetRows(feed, now), last = feed.pages[feed.pages.length - 1];
       var need = nextResetPage(feed, entries, resetLimit, now);
       if (need && !feed.loading && (!feed.failed || now >= feed.retry)) loadResetPage(feed, need);
       if (!need) feed.previous = null;
-      rows = rows.concat(feed.previous ? resetRows(feed, now, feed.previous) : entries);
+      // 首屏或新一页尚未加载时，只写“账号实测”，不提前断言只有实测。
+      var comparing = !!need && (feed.failed || !feed.pages.length || (need > 1 && !feed.previous));
+      rows = rows.concat(attachObservations(feed, feed.previous ? resetRows(feed, now, feed.previous) : entries, observations.items, comparing));
       if (feed.failed && need) failed.push(feed);
       else if (last && last.more) more = true;
       if (feed.loading) loading = true;
@@ -2095,11 +2196,11 @@
     $("reset-more").hidden = rows.length <= limit && !more;
     $("reset-more").setAttribute("aria-disabled", String(loading));
     $("reset-collapse").hidden = resetLimit === 5;
-    resetMessage(failed, loading, !rows.length);
+    resetMessage(failed, loading || observations.loading, !rows.length);
     var visible = rows.slice(0, limit), body = $("reset-rows");
     $("reset-table").hidden = !visible.length;
     // 状态轮询只更新倒计时，避免打断阅读、选取原文和键盘操作。
-    var stamp = JSON.stringify([lang, offsetSeconds(), shifted(new Date(now)).getUTCFullYear(), visible]);
+    var stamp = JSON.stringify([lang, masked, offsetSeconds(), shifted(new Date(now)).getUTCFullYear(), visible]);
     if (stamp === resetDrawn) {
       body.querySelectorAll(".reset-countdown").forEach(function (node, i) {
         if (visible[i].pending) node.textContent = resetTime(visible[i], now).note;
@@ -2216,8 +2317,11 @@
     var hiddenKey = Object.keys(hiddenGroups()).sort().join("\n");
     if (shownHiddenKey !== null && hiddenKey !== shownHiddenKey && history) renderChart();
     shownHiddenKey = hiddenKey;
-    // Before the first load starts, start() loads the chosen window.
-    if (renderWindowButtons() && (history || historyLoading)) loadHistory();
+    // Before the first load starts, start() loads the chosen window. A
+    // change of the quota groups (see noteGroups) drops the cached
+    // histories, and the chart is loaded again.
+    var dropped = noteGroups();
+    if ((renderWindowButtons() || dropped) && (history || historyLoading)) loadHistory(dropped);
     renderAccounts();
     renderTargets();
     renderIgnitionSlots();
@@ -2439,6 +2543,54 @@
     });
   }
 
+  // The keys of the quota groups shown that have no windows, such as one
+  // kept while the account cannot be read or a retired pool; hidden
+  // groups are left out.
+  function bareGroups() {
+    var bare = {}, hidden = hiddenGroups();
+    (status.accounts || []).forEach(function (a) {
+      (a.groups || []).forEach(function (g) {
+        if (!(g.windows || []).length && g.key && !groupHidden(hidden, a.provider, g.source_label)) bare[g.key] = true;
+      });
+    });
+    return bare;
+  }
+
+  // The keys of the quota groups of the status: true for one without
+  // windows (bareGroups), false for one with.
+  function groupStates() {
+    var bare = bareGroups(), states = {};
+    (status.accounts || []).forEach(function (a) {
+      (a.groups || []).forEach(function (g) { if (g.key) states[g.key] = !!bare[g.key]; });
+    });
+    return states;
+  }
+
+  // Notes the quota groups of the status (groupStates) and returns true
+  // when they changed since the last status: a group came or left, as an
+  // account added or deleted, or a group lost its windows or got them
+  // back, as while the account cannot be read. The cached histories hold
+  // the series of the groups before, such as one prefetched while the
+  // group could be read, or those of a deleted account, which the
+  // history no longer gives, and are dropped. So are the requests under
+  // way, sent before: a new generation (historyGen) keeps their
+  // responses out of the cache, no later request joins them, and the
+  // reset observations are read again. A window that a group no longer
+  // reports is no change: its history shows it as inactive.
+  var lastGroups = null;
+  function noteGroups() {
+    var states = groupStates(), before = lastGroups;
+    lastGroups = states;
+    if (before === null) return false;
+    var keys = Object.keys(states), changed = keys.length !== Object.keys(before).length ||
+      keys.some(function (key) { return before[key] !== states[key]; });
+    if (!changed) return false;
+    historyCache = {};
+    historyPending = {};
+    historyGen++;
+    return true;
+  }
+
   // Shows the window buttons of the reported kinds. When the chosen kind is
   // not among them, it switches to the first one and returns true.
   function renderWindowButtons() {
@@ -2575,14 +2727,18 @@
   // One account's line: its samples, with estimated points where it has
   // no sample for longer than the gap limit, so an idle account does not
   // read as steadily draining. Estimated points lie at multiples of the
-  // sample step, at the scheduled reset, and at now for the tail; their
+  // sample step, at the cycle boundaries, and at now for the tail; their
   // values follow gapValue: straight between the samples of one cycle,
-  // held until a reset in the gap, then from 100% to the next sample.
-  // An estimated point is [t, value, 0, value, value, 1]; a measured
-  // point keeps its sample and gains index 5 = 0. Nothing is estimated
-  // before the first sample, and an ended window (inactive, or an
-  // account that cannot be read) gets no tail.
-  function estimateLine(samples, resets, limit, step, now, ended) {
+  // held until a boundary in the gap, then from 100% to the next sample.
+  // The boundaries are the scheduled resets due in the gap and the
+  // early recoveries (early, the sample times the history reports): an
+  // early sample keeps its measured value, so the old cycle only holds
+  // up to it and no estimated 100% covers it. An estimated point is
+  // [t, value, 0, value, value, 1]; a measured point keeps its sample
+  // and gains index 5 = 0. Nothing is estimated before the first
+  // sample, and an ended window (inactive, or an account that cannot
+  // be read) gets no tail.
+  function estimateLine(samples, resets, limit, step, now, ended, early) {
     var out = [];
     function estimated(t, value) { return [t, value, 0, value, value, 1]; }
     (samples || []).forEach(function (p, i) {
@@ -2590,28 +2746,45 @@
       real[3] = p[1]; real[4] = p[1]; real[5] = 0;
       out.push(real);
       var next = samples[i + 1], end = next ? next[0] : ended ? null : now;
-      if (end == null || !(step > 0) || end - p[0] <= limit) return;
-      var reset = resetAsOf(resets, p[0]), resetAt = 0;
-      if (reset > p[0] && (reset < end || (!next && reset === end))) resetAt = reset;
-      (resets || []).forEach(function (r) { if (r[1] > p[0] && r[1] < end) resetAt = r[1]; });
+      if (end == null) return;
+      var bounds = [];
+      // A scheduled reset counts only when it came while it was still
+      // the plan, before the next entry replaces it; one moved later
+      // before its time never happened.
+      (resets || []).forEach(function (r, k) {
+        var until = k + 1 < resets.length ? resets[k + 1][0] : end;
+        if (r[1] > p[0] && r[1] <= end && r[1] <= until) bounds.push(r[1]);
+      });
+      (early || []).forEach(function (t) { if (t > p[0] && t <= end) bounds.push(t); });
+      bounds = bounds.filter(function (t, k) { return bounds.indexOf(t) === k; }).sort(function (a, b) { return a - b; });
+      var first = bounds[0], last = bounds[bounds.length - 1];
+      if (!bounds.length && (!(step > 0) || end - p[0] <= limit)) return;
       var times = {};
-      for (var t = Math.ceil((p[0] + 1) / step) * step; t < end; t += step) times[t] = true;
-      if (resetAt) times[resetAt] = true;
-      if (!next) times[end] = true;
+      if (step > 0 && end - p[0] > limit) {
+        for (var t = Math.ceil((p[0] + 1) / step) * step; t < end; t += step) times[t] = true;
+        if (!next) times[end] = true;
+      }
+      bounds.forEach(function (t) { times[t] = true; });
       Object.keys(times).map(Number).sort(function (a, b) { return a - b; }).forEach(function (t) {
-        if (resetAt && t === resetAt && t < end) {
-          // The old cycle holds until the reset, then the quota is full:
-          // two points at the reset, so the line breaks there.
-          out.push(estimated(t, p[1]), estimated(t, 100));
-        } else if (resetAt && t > resetAt) {
-          out.push(estimated(t, next ? 100 + (next[1] - 100) * (t - resetAt) / Math.max(1, next[0] - resetAt) : 100));
-        } else if (resetAt && t === resetAt) {
-          out.push(estimated(t, 100));
-        } else if (resetAt) {
-          out.push(estimated(t, p[1]));
-        } else {
+        if (!bounds.length) {
           var v = gapValue(samples, resets, t, limit);
           out.push(estimated(t, v ? v.value : p[1]));
+        } else if (t < first) {
+          out.push(estimated(t, p[1]));
+        } else if (t === end && next) {
+          // The boundary is the next sample itself, an early recovery
+          // read at its time: hold the old cycle up to it, and the
+          // measured sample starts the new one. With an earlier
+          // boundary the line already runs from 100% to that sample.
+          if (first === end) out.push(estimated(t, p[1]));
+        } else if (t === first && t < end) {
+          // The old cycle holds until the boundary, then the quota is
+          // full: two points there, so the line breaks.
+          out.push(estimated(t, p[1]), estimated(t, 100));
+        } else if (t <= last) {
+          out.push(estimated(t, 100));
+        } else {
+          out.push(estimated(t, next ? 100 + (next[1] - 100) * (t - last) / Math.max(1, next[0] - last) : 100));
         }
       });
     });
@@ -2690,6 +2863,7 @@
     series = series.concat(current.filter(function (s) { return seen[s.group + "|" + s.window] !== true; }).map(function (s) {
       var empty = seen[s.group + "|" + s.window];
       if (empty && Array.isArray(empty.resets)) s.resets = empty.resets;
+      if (empty && Array.isArray(empty.early)) s.early = empty.early;
       return s;
     }));
     series.forEach(function (s, seq) {
@@ -2716,10 +2890,10 @@
       // its line gets no estimated tail.
       var resets = Array.isArray(s.resets) ? s.resets : [], unread = meta ? meta.unread : "";
       var floor = cycleFloor(s.points), ended = !meta || !!unread;
-      var points = estimateLine(s.points, resets, limit, step, now, ended);
+      var points = estimateLine(s.points, resets, limit, step, now, ended, s.early);
       byLabel[id].push({ id: s.group + "|" + s.window, name: s.label + extra, source: source,
         sub: meta ? meta.email : emailOf[s.auth_index] || s.auth_index || "", group: s.group, inactive: !meta, unread: unread, lastAt: lastPoint ? lastPoint[0] : null,
-        samples: s.points, points: points, floor: floor, floorLine: estimateLine(floor, resets, limit, step, now, ended), resets: resets,
+        samples: s.points, points: points, floor: floor, floorLine: estimateLine(floor, resets, limit, step, now, ended, s.early), resets: resets,
         reset: meta ? meta.reset : null, weight: meta ? meta.weight : 1, last: points.length ? points[points.length - 1][1] : meta.remaining,
         account: account === undefined ? status.accounts.length + seq : account, seq: seq,
         // No current account: the name, often the internal group key, is
@@ -3953,6 +4127,7 @@
   var historyCache = {};
   var historyPending = {};
   var historySeq = 0;
+  var historyGen = 0;
   var historyTicket = 0;
   var historyRange = "";
   var historyLoading = "";
@@ -3962,14 +4137,17 @@
 
   // Requests a history, or joins the request for it that is under way unless
   // fresh is set. The cache keeps the response of the latest request, and
-  // the promise resolves to it.
+  // the promise resolves to it. A request sent before the cache was dropped
+  // (noteGroups) resolves to its own response and leaves the cache as it
+  // is.
   function fetchHistory(kind, name, fresh) {
     var key = historyKey(kind, name);
     if (historyPending[key] && !fresh) return historyPending[key].promise;
-    var seq = ++historySeq;
+    var seq = ++historySeq, gen = historyGen;
     var entry = { seq: seq };
     var done = function () { if (historyPending[key] === entry) delete historyPending[key]; };
     entry.promise = api("GET", API + "/history?range=" + name + "&window=" + kind).then(function (data) {
+      if (gen !== historyGen) return data;
       var cached = historyCache[key];
       if (!cached || cached.seq < seq) historyCache[key] = { seq: seq, data: data };
       done();

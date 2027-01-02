@@ -237,6 +237,7 @@ func managementRegistration() map[string]any {
 			{Method: http.MethodGet, Path: apiBase + "/status", Description: "Phoenix status"},
 			{Method: http.MethodGet, Path: apiBase + "/history", Description: "Phoenix quota history"},
 			{Method: http.MethodGet, Path: apiBase + "/resets", Description: "Third-party reset schedules and history"},
+			{Method: http.MethodGet, Path: apiBase + "/reset-observations", Description: "Early quota recoveries observed in local history"},
 			{Method: http.MethodPost, Path: apiBase + "/refresh", Description: "Query quota now"},
 			{Method: http.MethodPost, Path: apiBase + "/reset", Description: "Reset one Codex credential with a reset credit now"},
 			{Method: http.MethodPost, Path: apiBase + "/ignite", Description: "Ignite one quota window now"},
@@ -317,6 +318,14 @@ func (p *Plugin) handleManagement(req pluginapi.ManagementRequest) pluginapi.Man
 		default:
 			return jsonResponse(http.StatusOK, data)
 		}
+	case "GET " + apiBase + "/reset-observations":
+		// ManagementRequest carries no context, as with /resets. The
+		// engine caches the local history scan for a minute.
+		items, err := p.engine.ResetObservations(context.Background())
+		if err != nil {
+			return errorResponse(http.StatusInternalServerError, errors.New("暂时无法读取账号重置记录"))
+		}
+		return jsonResponse(http.StatusOK, items)
 	case "POST " + apiBase + "/refresh":
 		return actionResponse(p.engine.Refresh(strings.TrimSpace(body.AuthIndex)), p)
 	case "POST " + apiBase + "/reset":

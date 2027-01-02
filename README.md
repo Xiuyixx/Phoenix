@@ -6,7 +6,7 @@
 
 Phoenix 是一个面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的原生插件，围绕 Codex、Claude 与 Antigravity 订阅凭证提供额度状态、账号错误通知、自动点火、自动重置以及管理页面操作入口。Kimi 与 Grok 在服务列表中标记为不支持，不参与轮询与点火。
 
-当前版本：`0.1.24`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
+当前版本：`0.1.25`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
 
 ## 目录
 
@@ -49,12 +49,12 @@ uname -m
 - `x86_64` → `amd64`。
 - `aarch64` 或 `arm64` → `arm64`。
 
-打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.24`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
+打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.25`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
 
 Linux amd64 示例：
 
 ```bash
-VERSION=0.1.24
+VERSION=0.1.25
 mkdir -p /tmp/phoenix-$VERSION
 cd /tmp/phoenix-$VERSION
 curl -fL -o phoenix.zip "https://github.com/Xiuyixx/Phoenix/releases/download/v$VERSION/phoenix_${VERSION}_linux_amd64.zip"
@@ -72,7 +72,7 @@ unzip -o phoenix.zip
 Windows 使用 PowerShell 校验：
 
 ```powershell
-$version = "0.1.24"
+$version = "0.1.25"
 $file = "phoenix_${version}_windows_amd64.zip"
 (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
 Get-Content "${file}.sha256"
@@ -171,7 +171,7 @@ Phoenix 通过主动轮询（默认每 300 秒）与被动接收 CPA 的 usage �
 
 ### 重置排期与历史
 
-额度页在“额度变化”图表和事件列表之间有“重置”卡片，汇总 [Did Codex Reset](https://didcodexreset.com/zh.html) 与 [Agy Reset](https://agyreset.com/zh) 发布的重置排期和历史记录：待重置排期置顶，可按来源（全部 / Codex / Antigravity）筛选，默认显示最近 5 条历史，可继续翻页；详情显示来源原文和链接。时间按页面时区显示，区分准确时刻、整段窗口和截止时间，窗口到期不自动判定为重置完成；只有公告时间时标注“发布”。这些第三方信号不代表你的账号已经重置。
+额度页在“额度变化”图表和事件列表之间有“重置”卡片，对照 [Did Codex Reset](https://didcodexreset.com/zh.html) 与 [Agy Reset](https://agyreset.com/zh) 的预告、公告、重置时间与账号首次测到提前恢复的时间：待重置排期置顶，可按来源（全部 / Codex / Antigravity）筛选，默认显示最近 5 条历史，可继续翻页；详情显示来源原文和链接。实测取自本地额度历史，最多回看 40 天。时间按页面时区显示，区分准确时刻、整段窗口和截止时间，窗口到期不自动判定为重置完成。相近的记录可能来自不同原因，单个账号回满不代表全局重置。
 
 查看排期和历史不要求开启通知转发：打开额度页时，即使两个转发开关都关闭，插件也会向两个站点查询记录，不发送账号信息；各站点独立缓存 5 分钟，页面查询每站每小时最多 36 次。浏览不开启推送，也不改变转发的去重状态。
 

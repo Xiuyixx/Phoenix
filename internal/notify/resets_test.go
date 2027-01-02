@@ -38,6 +38,12 @@ func TestResetPageHistory(t *testing.T) {
 	if p.ID != "s" || p.Version != 2 || p.Schedule == "" || p.State != "pending" || p.End.Sub(p.Start) != 24*time.Hour || p.Confidence == nil || *p.Confidence != 0 || p.Text != "<img>" || p.Post != "https://x.com/i/status/11" || p.Scope[LangZH] != "全局重置 · 全部套餐 · Gemini · 周额度" || !strings.Contains(p.Scope[LangEN], "weekly quota") {
 		t.Errorf("schedule: %+v", p)
 	}
+	// 排期的 announcedAt 是预告时间，不是完成公告；范围拆成套餐/模型/窗口给页面匹配。
+	if p.Preview.Format(time.RFC3339) != "2026-12-31T04:00:00Z" || !p.Announced.IsZero() ||
+		len(p.Plans) != 1 || p.Plans[0] != "all" || len(p.Models) != 1 || p.Models[0] != "gemini" ||
+		len(p.Windows) != 1 || p.Windows[0] != "weekly" || p.RecordID != "11" {
+		t.Errorf("preview/scope: %+v", p)
+	}
 	// 只有公告时刻时，不把它当作确切的完成时刻；没有公告的手动记录使用站点详情页。
 	post, manual := page.Items[1], page.Items[2]
 	if !post.Start.IsZero() || post.Announced.IsZero() || post.Confidence != nil || post.Post != "" || post.State != "completed" {
@@ -47,7 +53,9 @@ func TestResetPageHistory(t *testing.T) {
 		t.Errorf("manual: %+v", manual)
 	}
 	raw, _ := json.Marshal(page)
-	if strings.Contains(string(raw), "other.example") || strings.Contains(string(raw), "0001-") {
+	if strings.Contains(string(raw), "other.example") || strings.Contains(string(raw), "0001-") ||
+		strings.Contains(string(raw), "RecordID") || strings.Contains(string(raw), "Related") ||
+		!strings.Contains(string(raw), `"preview":"2026-12-31T04:00:00Z"`) {
 		t.Errorf("unexpected fields: %s", raw)
 	}
 }

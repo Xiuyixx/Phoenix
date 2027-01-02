@@ -116,14 +116,14 @@
       </div>
     </div>
     <table id="reset-table" hidden aria-label="重置" data-i18n-aria-label="resets">
-      <thead><tr><th data-i18n="reset_time">时间</th><th data-i18n="col_status">状态</th><th data-i18n="col_service">服务</th><th data-i18n="reset_scope">重置范围</th><th class="num" data-i18n="reset_confidence">置信度</th><th></th></tr></thead>
+      <thead><tr><th data-i18n="reset_preview">预告时间</th><th data-i18n="reset_announcement">公告时间</th><th data-i18n="reset_time">重置时间</th><th data-i18n="reset_observed">账号实测</th><th data-i18n="col_status">状态</th><th data-i18n="col_service">服务</th><th data-i18n="reset_scope">重置范围</th><th class="num" data-i18n="reset_confidence">置信度</th><th></th></tr></thead>
       <tbody id="reset-rows"></tbody>
     </table>
     <div id="reset-message" role="status" aria-atomic="false"></div>
     <div class="reset-footer">
       <button id="reset-more" class="btn btn-ghost btn-sm" type="button" hidden data-i18n="reset_more">显示更多</button>
       <button id="reset-collapse" class="btn btn-ghost btn-sm" type="button" hidden data-i18n="collapse">收起</button>
-      <span class="hint" data-i18n="resets_hint">来自 Did Codex Reset 和 Agy Reset，不代表你的账号已重置。</span>
+      <span class="hint" data-i18n="resets_hint">重置时间来自 Did Codex Reset 和 Agy Reset。账号实测为首次读到提前恢复的时间，不代表全局重置。</span>
     </div>
   </section>
 
@@ -289,7 +289,7 @@
           <label><span data-i18n="reset_min_interval">最短重置间隔（秒）</span><input name="reset.minimum_reset_seconds" type="number" min="0"></label>
         </div>
         <label><span data-i18n="reset_credentials">重置凭证</span><input name="reset.credentials" type="text" autocomplete="off" placeholder="0, 1"><span class="hint" data-i18n="reset_credentials_hint">凭证序号，逗号分隔；留空为全部 Codex 凭证。</span></label>
-        <p class="hint" data-i18n="resets_hint">每周窗口用尽且账号持有 reset credit 时，自动消耗一张重置限额并清除 CPA 本地冷却。</p>
+        <p class="hint" data-i18n="reset_hint">每周窗口用尽且账号持有 reset credit 时，自动消耗一张重置限额并清除 CPA 本地冷却。</p>
       </section>
 
       <section class="card settings-section">
