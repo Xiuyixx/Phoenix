@@ -58,6 +58,14 @@ type Message struct {
 	// the IDs of the windows of a recovery, for the event log only.
 	Group   string
 	Windows []string
+	// Items is what the message says about each quota window, or each
+	// window of a reset signal, for the channel selection and the MCP
+	// inbox. A message without items, such as a credential problem, goes
+	// to every push channel and never to the inbox.
+	Items []Item
+	// subset rebuilds the message with the items keep marks, for a
+	// channel that selected only some of them.
+	subset func(keep []bool) Message
 }
 
 // Sender delivers a message and reports whether the channel accepted it.
@@ -66,7 +74,8 @@ type Sender interface {
 }
 
 // ErrNotConfigured means no notification channel is set — neither a
-// Telegram bot token, nor bark_url, nor webhook.url — which turns
+// Telegram bot token, nor bark_url, nor webhook.url, nor the MCP
+// notification channel for a message with items — which turns
 // notifications off: callers drop the message without logging a failure.
 var ErrNotConfigured = errors.New("未配置推送渠道（telegram.bot_token、bark_url 或 webhook.url）")
 

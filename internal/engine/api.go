@@ -474,6 +474,58 @@ func providerInfos() []ProviderInfo {
 	return out
 }
 
+// sortedCredsLocked returns the credentials in the order the status page
+// and the MCP account labels use. The caller holds mu.
+func (e *Engine) sortedCredsLocked(cfg config.Config) []*Cred {
+	creds := make([]*Cred, 0, len(e.creds))
+	for _, cred := range e.creds {
+		creds = append(creds, cred)
+	}
+	order := make(map[string]int, len(cfg.AccountOrder))
+	for i, name := range cfg.AccountOrder {
+		if _, exists := order[name]; !exists {
+			order[name] = i
+		}
+	}
+	sort.SliceStable(creds, func(i, j int) bool {
+		ri, listedI := order[creds[i].Name]
+		rj, listedJ := order[creds[j].Name]
+		if listedI != listedJ {
+			return listedI
+		}
+		if listedI && ri != rj {
+			return ri < rj
+		}
+		if creds[i].Provider != creds[j].Provider {
+			return providers.Rank(creds[i].Provider) < providers.Rank(creds[j].Provider)
+		}
+		if creds[i].Suffix != creds[j].Suffix {
+			return creds[i].Suffix < creds[j].Suffix
+		}
+		return creds[i].Name < creds[j].Name
+	})
+	return creds
+}
+
+// accountLabel is the masked name the MCP tools give the account, for the
+// items of its notifications.
+func (e *Engine) accountLabel(cfg config.Config, authIndex string) string {
+	e.mu.Lock()
+	creds := e.sortedCredsLocked(cfg)
+	e.mu.Unlock()
+	accounts := make([]AccountStatus, len(creds))
+	for i, cred := range creds {
+		accounts[i] = AccountStatus{AuthIndex: cred.AuthIndex, Email: cred.Email, Note: cred.Note}
+	}
+	labels := accountLabels(accounts)
+	for i, cred := range creds {
+		if cred.AuthIndex == authIndex {
+			return labels[i]
+		}
+	}
+	return ""
+}
+
 // Status returns a snapshot for the management page. Secrets are removed
 // from the config: only whether they are set is reported.
 func (e *Engine) Status() Status {
@@ -539,33 +591,7 @@ func (e *Engine) Status() Status {
 	status.Targets = e.targetViewsLocked(cfg, status.Now)
 	status.LatestVersion, status.ReleaseURL = e.latest.Version, e.latest.URL
 	_, status.UTCOffset = e.now().In(e.cfg.Location()).Zone()
-	creds := make([]*Cred, 0, len(e.creds))
-	for _, cred := range e.creds {
-		creds = append(creds, cred)
-	}
-	order := make(map[string]int, len(cfg.AccountOrder))
-	for i, name := range cfg.AccountOrder {
-		if _, exists := order[name]; !exists {
-			order[name] = i
-		}
-	}
-	sort.SliceStable(creds, func(i, j int) bool {
-		ri, listedI := order[creds[i].Name]
-		rj, listedJ := order[creds[j].Name]
-		if listedI != listedJ {
-			return listedI
-		}
-		if listedI && ri != rj {
-			return ri < rj
-		}
-		if creds[i].Provider != creds[j].Provider {
-			return providers.Rank(creds[i].Provider) < providers.Rank(creds[j].Provider)
-		}
-		if creds[i].Suffix != creds[j].Suffix {
-			return creds[i].Suffix < creds[j].Suffix
-		}
-		return creds[i].Name < creds[j].Name
-	})
+	creds := e.sortedCredsLocked(cfg)
 	for _, cred := range creds {
 		account := AccountStatus{
 			AuthIndex:   cred.AuthIndex,
@@ -1004,15 +1030,19 @@ type recordingSender struct {
 }
 
 func (r recordingSender) Send(ctx context.Context, msg notify.Message) error {
-	err := r.next.Send(ctx, msg)
-	switch {
-	case errors.Is(err, notify.ErrNotConfigured):
-	case err != nil:
-		r.e.notifyFailed("", msg, err)
-	default:
-		r.e.notified("", msg)
+	return r.SendItems(ctx, msg, nil).Err
+}
+
+// SendItems implements notify.ItemSender.
+func (r recordingSender) SendItems(ctx context.Context, msg notify.Message, progress []store.Delivery) notify.Outcome {
+	out := notify.SendItems(ctx, r.next, msg, progress)
+	if out.Sent != nil {
+		r.e.notified("", *out.Sent)
 	}
-	return err
+	if out.Failed != nil {
+		r.e.notifyFailed("", *out.Failed, out.Err)
+	}
+	return out
 }
 
 // language returns the notification language.

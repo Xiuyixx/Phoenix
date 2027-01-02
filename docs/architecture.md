@@ -143,7 +143,7 @@ CPA 在转发插件管理请求之前用管理密钥鉴权，并一次性写回�
 
 ### 协议与鉴权
 
-服务采用无会话状态的 Streamable HTTP，支持 `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`。请求版本为 `2025-03-26` 或 `2025-06-18` 时原样协商，不支持时建议 `2025-06-18`；后续 `MCP-Protocol-Version` 若存在必须受支持。POST 请求只返回 `application/json`，不建立 SSE；通知返回 202 且无正文，GET 返回 405。`2025-03-26` 接受最多 50 项的 JSON-RPC 批次，`2025-06-18` 拒绝批次。请求体最多 1 MiB，读取和写入有超时限制。每个服务实例最多同时执行 4 次工具调用，批处理内的每次调用也占用同一组名额；名额不足立即返回 JSON-RPC `-32000` 忙碌错误，调用方可稍后重试，不进入等待队列。`list_quotas`、`get_quota_history` 和 `get_quota_events` 的调用超时为 10 秒，`refresh_quotas` 为 180 秒。关闭、停用或替换监听器会显式取消已登记请求，关闭服务等待取消后的处理退出；历史扫描和预测计算沿用调用 context，在循环中检查取消。
+服务采用无会话状态的 Streamable HTTP，支持 `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`。请求版本为 `2025-03-26` 或 `2025-06-18` 时原样协商，不支持时建议 `2025-06-18`；后续 `MCP-Protocol-Version` 若存在必须受支持。POST 请求只返回 `application/json`，不建立 SSE；通知返回 202 且无正文，GET 返回 405。`2025-03-26` 接受最多 50 项的 JSON-RPC 批次，`2025-06-18` 拒绝批次。请求体最多 1 MiB，读取和写入有超时限制。每个服务实例最多同时执行 4 次工具调用，批处理内的每次调用也占用同一组名额；名额不足立即返回 JSON-RPC `-32000` 忙碌错误，调用方可稍后重试，不进入等待队列。`list_quotas`、`get_quota_history`、`get_quota_events` 和 `get_notifications` 的调用超时为 10 秒，`refresh_quotas` 为 180 秒。关闭、停用或替换监听器会显式取消已登记请求，关闭服务等待取消后的处理退出；历史扫描和预测计算沿用调用 context，在循环中检查取消。
 
 每次请求验证 `Authorization: Bearer <mcp_key>`，先对双方求 SHA-256，再常量时间比较，避免泄露密钥长度和前缀。出现 `Origin` 时只接受 http/https 的 `localhost` 或回环 IP，不解析任意主机名，拒绝其他来源和多个 Origin。代理不能把外部 Origin 改写成本机来源。鉴权及 HTTP 传输错误使用对应状态码；JSON-RPC 解析、请求、参数和方法错误使用标准错误码，工具执行错误使用 `isError` 结果。
 
@@ -156,6 +156,7 @@ CPA 在转发插件管理请求之前用管理密钥鉴权，并一次性写回�
 - `list_quotas` 仅返回当前窗口，按服务及额度组汇总；每个账号带 `credential_invalid`（已确认的凭证失效，或最近一次查询为认证失败）和 `account_suspended`（已确认的账号停用），取自状态接口账号的 `credential_problem`；每个窗口的合计只计入拥有该窗口的账号，权重依次取 `account_weights`、套餐默认权重、1。给出每个窗口最先预计耗尽的账号。5 小时速度采用当前周期累计最低读数的分段最小二乘拟合，最大偏差 2 个百分点，最多 256 个输入点；7 天速度采用与页面延长线相同的加权日均，换算为每小时消耗的百分点数（`consumption_percent_per_hour`），用该速度估算耗尽时间。缺失周期或样本时预测为空；超过 15 分钟或 3 个查询间隔（取较长者）未更新时标记过旧并停止预测。7 天匀速剩余为距重置占整个周期的比例，每日匀速预算为 `100/7`，同时给出实剩、差值和剩余每天可用量。滑动占位观测通过受锁保护的副本提供；不能确认窗口是否开始时返回空值。
 - `get_quota_history` 与 `list_quotas` 使用可取消的流式历史查询，扫描时先按所选账号、服务和窗口筛选，再按时间桶只保留最后一个样本；`list_quotas` 只读取当前窗口的样本，避免退役系列占用预算。此过程不全量保留原始记录。桶长度至少为管理历史的分段长度和所选范围的 1/2000（按秒取整，最少 1 秒）中的较大者；聚合中间结果最多 20000 个桶，超限返回工具错误。结果排序和预测计算只处理有界集合。`get_quota_history` 保留消失的窗口，按服务、账号、窗口筛选后每个系列最多 200 点、单次最多 2000 点，采样保留首尾，返回格式不含管理历史的 `resets`。已删除账号的历史使用匿名的 `retired account` 标识。
 - `refresh_quotas` 将请求交给原有引擎命令队列，全局每 60 秒一次（引擎运行期间已接受的刷新失败也计入，未运行或停用时不占用限流），超限给出等待秒数和时间。等待上限 180 秒；连接关闭或超时结束等待，已进入引擎的查询可能继续完成。
+- `get_notifications` 仅在 `notification_channels.mcp.enabled` 开启时出现在工具列表并可调用（与 `mcp_enabled` 监听开关独立，读取仍需监听开启）。通知存入数据目录的 `notifications.json` 收件箱，最多 1000 条、保留 30 天，关闭 MCP 通知时清空。参数 `after`（游标，`latest` 只回游标）、`since`（含界，与 `after` 互斥）、`limit`（1–100，默认 50）；读取不删除、多客户端互不影响，`gap: true` 表示所求条目已不再保留。条目按窗口拆分并脱敏限长（邮箱打码）。推送与 MCP 分别记录 per-item 投递进度，只重试失败的一边；收件箱写入后、进度保存前崩溃时，同一条通知可能以新 `id` 再出现一次。
 - `get_quota_events` 从最近保留的最多 200 条引擎事件中筛选重置、耗尽、点火成功/失败和凭证问题（`credential_invalid`、`credential_restored`），支持 `since` 和最多 100 条的 `limit`。事件带 `reason`（`auth`、`suspended`、`rate_limited`，只输出这三个取值），凭证事件还带 `source`（`ignite`、`query`）；账号还没有额度组时，凭证事件的 `group` 为空。重置和耗尽事件独立于通知渠道记录，窗口消失或首次返回不产生事件。
 
 CPA 的 `sdk/cliproxy/auth` 在请求执行中应用模型别名、会话亲和、可用凭据、模型冷却及选择器。插件 SDK 不提供完整的模型到凭据路由快照，因此 `model` 查询保守地保留候选额度组并标记 `certain: false`；不根据模型名称猜测唯一账号。
@@ -434,7 +435,7 @@ Bark 请求为 `GET {bark_url}/{标题}/{正文}?group&level&icon&url`，标题�
 
 ### 渠道
 
-`engine.applyRuntimeConfig` 在配置变化时按 `bark_url`、`telegram.bot_token` 和 `webhook.url` 建立渠道（顺序为 Bark → Telegram → Webhook），交给 `notify.Fanout`。`Fanout` 同时向所有渠道发送，等全部返回后：至少一个渠道成功就算送达，失败的渠道各记一条 `notify_failed` 事件，`error` 以渠道名开头，事件不带额度组 key，只带标签；所有渠道都失败才算推送失败，由调用方按上文的规则重试。只要有渠道成功就不重试，因为重试会让已经收到的渠道重复收到同一条通知。没有任何渠道时返回 `notify.ErrNotConfigured`，表示通知已关闭：额度提醒照常更新已通知等级、待发送的恢复和重置提醒，就像已经送达，这样之后再配置渠道时不会补发旧提醒；点火暂停和冷却提醒不记 `notify_failed`。任一渠道设置无效时，`Fanout.Invalid` 让发送返回设置错误，按推送失败处理，并按上文的规则重试；原因写进状态接口的 `notify_error`，页面显示为提示，测试推送也把它作为失败结果返回。重置信号的记录经 `resetFeedSender` 发送：尝试即标为已见，发送失败也不再重复播报。
+`engine.applyRuntimeConfig` 在配置变化时按 `bark_url`、`telegram.bot_token` 和 `webhook.url` 建立渠道（顺序为 Bark → Telegram → Webhook），交给 `notify.Fanout`。`Fanout` 同时向所有渠道发送，等全部返回后：至少一个渠道成功就算送达，失败的渠道各记一条 `notify_failed` 事件，`error` 以渠道名开头，事件不带额度组 key，只带标签；所有渠道都失败才算推送失败，由调用方按上文的规则重试。只要有渠道成功就不重试，因为重试会让已经收到的渠道重复收到同一条通知。没有任何渠道时返回 `notify.ErrNotConfigured`，表示通知已关闭：额度提醒照常更新已通知等级、待发送的恢复和重置提醒，就像已经送达，这样之后再配置渠道时不会补发旧提醒；点火暂停和冷却提醒不记 `notify_failed`。任一渠道设置无效时，`Fanout.Invalid` 让发送返回设置错误，按推送失败处理，并按上文的规则重试；原因写进状态接口的 `notify_error`，页面显示为提示，测试推送也把它作为失败结果返回。通知先按 `notification_channels` 为每个渠道（Telegram、Bark、webhook、MCP）筛选范围（单账号/合计）与类型，站点重置信号不受范围限制；无 item 的通知（凭证异常、套餐变化、点火暂停等）发全部推送渠道、不进 MCP。推送与 MCP 收件箱分别记录 per-item 投递进度，只重试失败的一边。重置信号的记录经 `resetFeedSender` 发送：失败的一边留待下轮重试，成功的一边不重复。
 
 `notify.NewWebhook` 检查 webhook 设置：地址必须是 http 或 https，方法只能是 `GET`、`POST`、`PUT`，`GET` 不能带请求体，请求头名称必须合法且不区分大小写地不重复，请求头的值去掉首尾空白后不能含换行或控制字符（YAML 块标量末尾的换行会被去掉），占位符必须在 `notify.Placeholders` 中。检查不通过时 webhook 不启用，原因写进状态接口的 `notify_error`，页面显示为提示，测试推送也把它作为失败结果返回；配置的其他部分照常生效。
 

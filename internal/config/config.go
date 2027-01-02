@@ -269,14 +269,16 @@ type Config struct {
 	BarkIcon    string `yaml:"bark_icon" json:"bark_icon"`
 	// BarkIconOK/Warning/Critical override BarkIcon per notification state
 	// (the 🟢/🟡/🔴 title marker); empty falls back to BarkIcon.
-	BarkIconOK        string   `yaml:"bark_icon_ok" json:"bark_icon_ok"`
-	BarkIconWarning   string   `yaml:"bark_icon_warning" json:"bark_icon_warning"`
-	BarkIconCritical  string   `yaml:"bark_icon_critical" json:"bark_icon_critical"`
-	Webhook           Webhook  `yaml:"webhook" json:"webhook"`
-	Telegram          Telegram `yaml:"telegram" json:"telegram"`
-	NoticeThreshold   float64  `yaml:"notice_threshold" json:"notice_threshold"`
-	LowThreshold      float64  `yaml:"low_threshold" json:"low_threshold"`
-	CriticalThreshold float64  `yaml:"critical_threshold" json:"critical_threshold"`
+	BarkIconOK       string   `yaml:"bark_icon_ok" json:"bark_icon_ok"`
+	BarkIconWarning  string   `yaml:"bark_icon_warning" json:"bark_icon_warning"`
+	BarkIconCritical string   `yaml:"bark_icon_critical" json:"bark_icon_critical"`
+	Webhook          Webhook  `yaml:"webhook" json:"webhook"`
+	Telegram         Telegram `yaml:"telegram" json:"telegram"`
+	// NotificationChannels selects what each notification channel takes.
+	NotificationChannels NotificationChannels `yaml:"notification_channels" json:"notification_channels"`
+	NoticeThreshold      float64              `yaml:"notice_threshold" json:"notice_threshold"`
+	LowThreshold         float64              `yaml:"low_threshold" json:"low_threshold"`
+	CriticalThreshold    float64              `yaml:"critical_threshold" json:"critical_threshold"`
 	// Alerts carries the legacy alerts.thresholds array, kept in sync with
 	// the three thresholds above so the status payload round-trips it.
 	Alerts AlertsConfig `yaml:"alerts,omitempty" json:"alerts,omitempty"`
@@ -382,6 +384,7 @@ func Default() Config {
 	return Config{
 		BarkGroup:             "CPA",
 		BarkIcon:              DefaultBarkIcon,
+		NotificationChannels:  DefaultNotificationChannels(),
 		NoticeThreshold:       20,
 		LowThreshold:          10,
 		CriticalThreshold:     5,
@@ -540,6 +543,9 @@ func Parse(raw []byte) (Config, error) {
 		}
 	}
 	cfg.normalize()
+	if err := cfg.NotificationChannels.check(); err != nil {
+		return Default(), err
+	}
 	return cfg, nil
 }
 
@@ -594,6 +600,7 @@ func (c *Config) normalize() {
 	if c.Webhook.Method == "" {
 		c.Webhook.Method = "POST"
 	}
+	c.NotificationChannels.normalize()
 	c.Telegram.BotToken = strings.TrimSpace(c.Telegram.BotToken)
 	c.Telegram.ChatIDs = strings.TrimSpace(c.Telegram.ChatIDs)
 	c.CPABaseURL = strings.TrimRight(strings.TrimSpace(c.CPABaseURL), "/")

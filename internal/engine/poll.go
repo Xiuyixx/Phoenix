@@ -88,7 +88,7 @@ func (g *GroupView) fiveHour() (WindowView, bool) {
 // notifyGroup builds the notify.Group for a quota group, carrying the
 // account email for the Phoenix notification body (账号 line).
 func notifyGroup(cred *Cred, g *GroupView) notify.Group {
-	group := notify.Group{Key: g.Key, Label: g.Label, Provider: g.Provider, Windows: g.windows()}
+	group := notify.Group{Key: g.Key, Label: g.Label, Provider: g.Provider, SourceLabel: g.SourceLabel, Windows: g.windows()}
 	if cred != nil {
 		group.Account = cred.Email
 	}
@@ -326,6 +326,7 @@ func (e *Engine) loadCreds(cfg config.Config) ([]*Cred, error) {
 	}
 	e.mu.Lock()
 	e.retireAbsent(present)
+	e.credsListed = true
 	e.creds = byIndex
 	for key, group := range e.groups {
 		cred, ok := byIndex[group.AuthIndex]
@@ -848,7 +849,13 @@ func (e *Engine) applyGroups(ctx context.Context, cfg config.Config, cred *Cred,
 			e.state.Group(group.Key).LastSeen = now.Unix()
 		}
 		if e.alerts != nil && alerts {
-			e.alerts.ProcessGroup(ctx, e.state, notifyGroup(cred, group), now)
+			g := notifyGroup(cred, group)
+			g.AccountLabel = e.accountLabel(cfg, cred.AuthIndex)
+			g.Single = make(map[string]bool, len(group.Windows))
+			for _, w := range group.Windows {
+				g.Single[w.ID] = e.singleQuotaWindow(group.Key, w.ID)
+			}
+			e.alerts.ProcessGroup(ctx, e.state, g, now)
 		}
 	}
 	e.dirty = true
@@ -1020,10 +1027,10 @@ func (e *Engine) forwardResetRecords(ctx context.Context, cfg config.Config, fee
 	}
 	var sender notify.Sender
 	if e.alerts != nil && e.alerts.Sender != nil {
-		// Attempt marks the record seen: a failed Telegram send must not
-		// re-announce the same record on every poll. The fanout
-		// (recordingSender) still records the failure as an event.
-		sender = resetFeedSender{next: recordingSender{e: e, next: e.alerts.Sender}}
+		// A record whose delivery failed in part stays unseen and the
+		// next poll retries only the failed half (push or MCP inbox);
+		// recordingSender records the outcome as an event.
+		sender = recordingSender{e: e, next: e.alerts.Sender}
 	}
 	state := feed.state(e.state)
 	if *state == nil {
@@ -1038,17 +1045,3 @@ func (e *Engine) forwardResetRecords(ctx context.Context, cfg config.Config, fee
 }
 
 var errNoTarget = errors.New("找不到该点火目标")
-
-// resetFeedSender wraps a notify.Sender for a reset signal feed: the
-// send is attempted, and the result is always reported as success so
-// ProcessResetRecords marks the record seen on attempt instead of
-// re-announcing it on every poll. The wrapped sender still records the
-// delivery outcome (recordingSender logs failures as events).
-type resetFeedSender struct {
-	next notify.Sender
-}
-
-func (s resetFeedSender) Send(ctx context.Context, msg notify.Message) error {
-	_ = s.next.Send(ctx, msg)
-	return nil
-}

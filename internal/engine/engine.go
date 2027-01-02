@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -166,6 +167,12 @@ type Engine struct {
 	resetSleep  func(time.Duration)
 	resetIgnite func(authIndex string)
 
+	// inbox keeps the notifications MCP clients pull. It has its own lock.
+	inbox store.Inbox
+	// credsListed is set once the credential list was read successfully;
+	// totals wait for it, so a stored baseline is not dropped at startup.
+	credsListed bool
+
 	usageCh chan usageEvent
 	// 每次重启都更换这两个通道，上一轮还没交给主循环的命令不能在重启后执行。
 	cmdCh   chan command
@@ -234,6 +241,10 @@ func (e *Engine) Configure(cfg config.Config, parseErr error) uint64 {
 	e.cfg = cfg
 	e.cfgErr = ""
 	e.mu.Unlock()
+	// 在这里而不是后台循环中开关收件箱：关闭后很快重新开启，也不会留下旧通知。
+	if err := e.inbox.SetEnabled(cfg.MCPNotificationsEnabled()); err != nil {
+		e.logf("warn", "保存 MCP 通知收件箱失败，稍后重试：%v", err)
+	}
 	e.wake()
 	return revision
 }
@@ -449,6 +460,14 @@ func (e *Engine) openStores(cfg config.Config) error {
 	e.stateFile = stateFile
 	e.state = state
 	e.history = &store.History{Dir: filepath.Join(dir, "history")}
+	// The engine runs without the inbox when opening it fails; saveState
+	// tries again.
+	if err := e.inbox.Open(filepath.Join(dir, inboxFileName), e.now()); err != nil {
+		e.logf("warn", "打开 MCP 通知收件箱失败：%v", err)
+	}
+	if err := e.inbox.SetEnabled(cfg.MCPNotificationsEnabled()); err != nil {
+		e.logf("warn", "保存 MCP 通知收件箱失败，稍后重试：%v", err)
+	}
 	e.mu.Lock()
 	e.dataDir = dir
 	e.lang = notify.NormalizeLang(state.Language)
@@ -507,25 +526,38 @@ func (e *Engine) acquireLock(dir string) bool {
 }
 
 func (e *Engine) saveState() {
-	if !e.dirty || e.stateFile == nil {
-		return
+	if e.dirty && e.stateFile != nil {
+		if err := e.stateFile.Save(e.state); err != nil {
+			e.logf("warn", "保存状态失败：%v", err)
+		} else {
+			e.dirty = false
+		}
 	}
-	if err := e.stateFile.Save(e.state); err != nil {
-		e.logf("warn", "保存状态失败：%v", err)
-		return
+	if err := e.inbox.Flush(e.now()); err != nil {
+		e.logf("warn", "保存 MCP 通知收件箱失败：%v", err)
 	}
-	e.dirty = false
 }
 
 func (e *Engine) applyRuntimeConfig(cfg config.Config) {
 	e.egress.Timeout = cfg.RequestTimeout()
 	userAgent := "Phoenix/" + e.version
 	client := &http.Client{Timeout: cfg.RequestTimeout()}
+	channels := cfg.NotificationChannels
 	fanout := &notify.Fanout{
 		OnChannelError: func(msg notify.Message, err error) { e.notifyFailed("", msg, err) },
 	}
+	if cfg.MCPNotificationsEnabled() {
+		fanout.Inbox = &notify.Inbox{Filter: &channels.MCP.NotificationChannel, Put: func(items []notify.Item) error {
+			// Turned off since: the loop applies the new config only after
+			// this pass.
+			if !e.config().MCPNotificationsEnabled() {
+				return nil
+			}
+			return e.enqueueNotifications(items)
+		}}
+	}
 	if cfg.BarkURL != "" {
-		fanout.Channels = append(fanout.Channels, notify.Channel{Name: "Bark", Sender: &notify.Bark{
+		fanout.Channels = append(fanout.Channels, notify.Channel{Name: "Bark", Filter: &channels.Bark, Sender: &notify.Bark{
 			URL:          cfg.BarkURL,
 			Group:        cfg.BarkGroup,
 			Icon:         cfg.BarkIcon,
@@ -538,31 +570,35 @@ func (e *Engine) applyRuntimeConfig(cfg config.Config) {
 	}
 	invalid := map[string]string{}
 	var invalidErrs []error
+	var invalidFilters []*config.NotificationChannel
 	telegram, err := notify.NewTelegram(cfg.Telegram)
 	if err != nil {
 		invalid["Telegram"] = "Telegram 设置无效：" + err.Error()
 		invalidErrs = append(invalidErrs, fmt.Errorf("Telegram 设置无效：%w", err))
+		invalidFilters = append(invalidFilters, &channels.Telegram)
 		e.logf("warn", "Telegram 设置无效，未启用：%v", err)
 	} else if telegram != nil {
 		telegram.UserAgent = userAgent
 		telegram.Client = client
 		telegram.BaseURL = e.telegramBaseURL
-		fanout.Channels = append(fanout.Channels, notify.Channel{Name: "Telegram", Sender: telegram})
+		fanout.Channels = append(fanout.Channels, notify.Channel{Name: "Telegram", Filter: &channels.Telegram, Sender: telegram})
 	}
 	webhook, err := notify.NewWebhook(cfg.Webhook)
 	if err != nil {
 		invalid["Webhook"] = "Webhook 设置无效：" + err.Error()
 		invalidErrs = append(invalidErrs, fmt.Errorf("Webhook 设置无效：%w", err))
+		invalidFilters = append(invalidFilters, &channels.Webhook)
 		e.logf("warn", "Webhook 设置无效，未启用：%v", err)
 	} else if webhook != nil {
 		webhook.UserAgent = userAgent
 		webhook.Client = client
 		webhook.Loc = cfg.Location()
 		webhook.Now = e.now
-		fanout.Channels = append(fanout.Channels, notify.Channel{Name: "Webhook", Sender: webhook})
+		fanout.Channels = append(fanout.Channels, notify.Channel{Name: "Webhook", Filter: &channels.Webhook, Sender: webhook})
 	}
 	if len(invalidErrs) > 0 {
 		fanout.Invalid = errors.Join(invalidErrs...)
+		fanout.InvalidFilter = unionChannelFilters(invalidFilters)
 	}
 	e.mu.Lock()
 	e.notifyInvalid = invalid
@@ -652,6 +688,9 @@ func (e *Engine) run() {
 				nextPoll = alignedAfter(e.now(), cfg.PollInterval())
 			}
 			e.runProbes(ctx, cfg, e.now())
+			// After every reading of the pass and those applied while the
+			// loop waited: a total compares all its accounts at once.
+			e.processTotals(ctx, cfg, e.now())
 			if cfg.Ignition.Enabled {
 				e.performDue(ctx, cfg)
 			}
@@ -808,6 +847,29 @@ func (e *Engine) readRelease(ctx context.Context, cfg config.Config) error {
 	return nil
 }
 
+// unionChannelFilters is the selection of several channels together: an
+// item any of them would take. It is the filter of the channels that could
+// not be built, whose items fail until the settings are fixed.
+func unionChannelFilters(filters []*config.NotificationChannel) *config.NotificationChannel {
+	out := &config.NotificationChannel{}
+	for _, f := range filters {
+		if f == nil {
+			continue
+		}
+		for _, scope := range f.Scopes {
+			if !slices.Contains(out.Scopes, scope) {
+				out.Scopes = append(out.Scopes, scope)
+			}
+		}
+		for _, kind := range f.Types {
+			if !slices.Contains(out.Types, kind) {
+				out.Types = append(out.Types, kind)
+			}
+		}
+	}
+	return out
+}
+
 // sameRuntimeConfig reports whether the settings used to build the
 // notification channels and HTTP clients are unchanged.
 func sameRuntimeConfig(a, b config.Config) bool {
@@ -815,6 +877,7 @@ func sameRuntimeConfig(a, b config.Config) bool {
 		a.BarkIconOK == b.BarkIconOK && a.BarkIconWarning == b.BarkIconWarning && a.BarkIconCritical == b.BarkIconCritical &&
 		reflect.DeepEqual(a.Telegram, b.Telegram) &&
 		reflect.DeepEqual(a.Webhook, b.Webhook) &&
+		reflect.DeepEqual(a.NotificationChannels, b.NotificationChannels) &&
 		a.RequestTimeoutSeconds == b.RequestTimeoutSeconds && a.NoticeThreshold == b.NoticeThreshold &&
 		a.LowThreshold == b.LowThreshold && a.CriticalThreshold == b.CriticalThreshold &&
 		a.RecoveryNotify == b.RecoveryNotify && a.ResetReminder == b.ResetReminder &&

@@ -48,9 +48,24 @@ type WindowState struct {
 	BounceReadings int   `json:"bounce_readings,omitempty"`
 	// PendingRecovery is a recovery notification not delivered yet.
 	PendingRecovery *PendingRecovery `json:"pending_recovery,omitempty"`
+	// Undelivered holds the threshold alerts of the current cycle delivered
+	// only in part, by severity.
+	Undelivered map[string]Delivery `json:"undelivered,omitempty"`
+	// UndeliveredReminders holds the reset reminders delivered only in part,
+	// by the ReminderKey of the lead, as in TotalMember. Each counts for the
+	// cycle of its reset alone.
+	UndeliveredReminders map[string]TotalReminderDelivery `json:"undelivered_reminders,omitempty"`
 	// Rebase 表示套餐变化或主动查询确认窗口缺席；窗口返回后的首次读数
 	// 只记录新基线。窗口是否允许被动更新由 GroupState.ActiveWindows 决定。
 	Rebase bool `json:"rebase,omitempty"`
+}
+
+// Delivery tells which halves of a notification's delivery are done while
+// the other one is still retried: a push channel accepted it, or the MCP
+// inbox holds it. The finished half is not repeated.
+type Delivery struct {
+	Pushed bool `json:"pushed,omitempty"`
+	Queued bool `json:"queued,omitempty"`
 }
 
 // ReminderKey returns the ResetNotices key of a reminder sent hours before
@@ -96,6 +111,8 @@ type PendingRecovery struct {
 	Previous *float64 `json:"previous,omitempty"`
 	// Exhausted is set when the ended cycle was used up.
 	Exhausted bool `json:"exhausted,omitempty"`
+	// Delivery is what is done of its notification.
+	Delivery Delivery `json:"delivery,omitzero"`
 }
 
 // GroupState holds the notification baselines of one quota group.
@@ -162,8 +179,11 @@ type ResetFeedState struct {
 	Initialized bool     `json:"initialized,omitempty"`
 	SeenKeys    []string `json:"seen_keys,omitempty"`
 	// SentEvents lists the scheduled resets already notified, newest first.
-	SentEvents     []SentEvent `json:"sent_events,omitempty"`
-	LastCheckEpoch int64       `json:"last_check_epoch,omitempty"`
+	SentEvents []SentEvent `json:"sent_events,omitempty"`
+	// Undelivered holds the records delivered only in part, by what their
+	// notification says.
+	Undelivered    map[string]Delivery `json:"undelivered,omitempty"`
+	LastCheckEpoch int64               `json:"last_check_epoch,omitempty"`
 }
 
 // State is the content of state.json.
@@ -174,6 +194,9 @@ type State struct {
 	Version     int                     `json:"version"`
 	Groups      map[string]*GroupState  `json:"groups"`
 	Scheduler   map[string]*TargetState `json:"scheduler"`
+	// Totals maps "<provider>|<quota group>|<window ID>" to the baseline of
+	// the total of that window over several accounts.
+	Totals map[string]*TotalState `json:"totals,omitempty"`
 	// CodexReset is of Did Codex Reset, AgyReset of Agy Reset.
 	CodexReset *ResetFeedState `json:"codex_reset_updates,omitempty"`
 	AgyReset   *ResetFeedState `json:"agy_reset_updates,omitempty"`
@@ -450,11 +473,17 @@ func (f *StateFile) Save(state *State) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(f.Path)
+	return writeFileAtomic(f.Path, ".state-*.json", raw)
+}
+
+// writeFileAtomic replaces the file at path with raw, by way of a synced
+// temporary file in the same directory named after pattern.
+func writeFileAtomic(path, pattern string, raw []byte) error {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".state-*.json")
+	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return err
 	}
@@ -473,5 +502,5 @@ func (f *StateFile) Save(state *State) error {
 	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), f.Path)
+	return os.Rename(tmp.Name(), path)
 }

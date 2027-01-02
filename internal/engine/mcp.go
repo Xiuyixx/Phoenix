@@ -28,6 +28,12 @@ type MCPBackend struct {
 
 func NewMCPBackend(e *Engine) *MCPBackend { return &MCPBackend{engine: e} }
 
+// NotificationsEnabled reports whether the MCP notification channel is on,
+// so the server only exposes get_notifications while it is.
+func (b *MCPBackend) NotificationsEnabled() bool {
+	return b.engine.config().MCPNotificationsEnabled()
+}
+
 type modelTime struct {
 	ISO      string `json:"iso"`
 	Relative string `json:"relative"`
@@ -243,6 +249,8 @@ func (b *MCPBackend) CallTool(ctx context.Context, name string, args map[string]
 		return b.refresh(ctx, args)
 	case "get_quota_events":
 		return b.events(ctx, args)
+	case "get_notifications":
+		return b.notifications(args)
 	}
 	return nil, errors.New("Unknown tool")
 }
@@ -783,21 +791,13 @@ func (b *MCPBackend) refresh(ctx context.Context, args map[string]string) (any, 
 	}
 }
 func (b *MCPBackend) events(ctx context.Context, args map[string]string) (any, error) {
-	since := time.Time{}
-	if args["since"] != "" {
-		var err error
-		since, err = time.Parse(time.RFC3339, args["since"])
-		if err != nil {
-			return nil, errors.New("since must be an RFC3339 timestamp")
-		}
+	since, err := sinceArgument(args)
+	if err != nil {
+		return nil, err
 	}
-	limit := 50
-	if args["limit"] != "" {
-		n, err := strconv.Atoi(args["limit"])
-		if err != nil || n < 1 || n > 100 {
-			return nil, errors.New("limit must be 1-100")
-		}
-		limit = n
+	limit, err := limitArgument(args)
+	if err != nil {
+		return nil, err
 	}
 	s := b.engine.Status()
 	labels := map[string][2]string{}

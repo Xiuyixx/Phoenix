@@ -6,7 +6,7 @@
 
 Phoenix 是一个面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的原生插件，围绕 Codex、Claude 与 Antigravity 订阅凭证提供额度状态、账号错误通知、自动点火、自动重置以及管理页面操作入口。Kimi 与 Grok 在服务列表中标记为不支持，不参与轮询与点火。
 
-当前版本：`0.1.25`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
+当前版本：`0.1.26`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
 
 ## 目录
 
@@ -49,12 +49,12 @@ uname -m
 - `x86_64` → `amd64`。
 - `aarch64` 或 `arm64` → `arm64`。
 
-打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.25`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
+打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.26`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
 
 Linux amd64 示例：
 
 ```bash
-VERSION=0.1.25
+VERSION=0.1.26
 mkdir -p /tmp/phoenix-$VERSION
 cd /tmp/phoenix-$VERSION
 curl -fL -o phoenix.zip "https://github.com/Xiuyixx/Phoenix/releases/download/v$VERSION/phoenix_${VERSION}_linux_amd64.zip"
@@ -72,7 +72,7 @@ unzip -o phoenix.zip
 Windows 使用 PowerShell 校验：
 
 ```powershell
-$version = "0.1.25"
+$version = "0.1.26"
 $file = "phoenix_${version}_windows_amd64.zip"
 (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
 Get-Content "${file}.sha256"
@@ -177,7 +177,7 @@ Phoenix 通过主动轮询（默认每 300 秒）与被动接收 CPA 的 usage �
 
 ### 通知
 
-通知按 Bark → Telegram → webhook 的顺序扇出，同时发送到所有已配置的渠道；三个渠道都没配时推送关闭。当前通知场景包括：
+通知按 Bark → Telegram → webhook 的顺序扇出，同时发送到所有已配置的渠道（可按渠道选择接收范围与类型，见下）；三个渠道都没配时推送关闭。当前通知场景包括：
 
 - 账号返回 `401` 或 `403`，通常表示凭证失效、账号未授权或账号被停用。
 - 账号返回 `429`，通常表示限流或额度耗尽。
@@ -196,7 +196,9 @@ Phoenix 通过主动轮询（默认每 300 秒）与被动接收 CPA 的 usage �
 
 Bot Token 只用于调用 Telegram Bot API，不写入 Git 仓库。管理接口返回的配置中 Bot Token 一律脱敏（只返回是否已设置），页面留空表示不修改。Bot Token 为空时该渠道不启用；Token 已填但未填接收 ID 时，设置页会报“Telegram 设置无效”，通知横幅中显示原因。
 
-Bark 填推送地址（到 device key 为止），webhook 支持自定义方法、请求头、请求体与成功条件。Did Codex Reset 与 Agy Reset 信号默认关闭；开启后分别按 `codex_reset_updates.poll_seconds`、`agy_reset_updates.poll_seconds`（默认 300 秒）轮询 https://didcodexreset.com/openapi/v1/records 与 https://agyreset.com/openapi/v1/records，两者的开关、查询时间和去重状态各自独立，同时到点时并行读取。去重后经已配置的通知渠道（含 Telegram）转发，Agy Reset 通知写明重置的模型，点开跳到 agyreset.com 的对应记录，webhook 的 `kind` 为 `agy_reset`；发送失败的记录仍标记为已见，不再每轮重复播报。
+Bark 填推送地址（到 device key 为止），webhook 支持自定义方法、请求头、请求体与成功条件。Did Codex Reset 与 Agy Reset 信号默认关闭；开启后分别按 `codex_reset_updates.poll_seconds`、`agy_reset_updates.poll_seconds`（默认 300 秒）轮询 https://didcodexreset.com/openapi/v1/records 与 https://agyreset.com/openapi/v1/records，两者的开关、查询时间和去重状态各自独立，同时到点时并行读取。去重后经已配置的通知渠道（含 Telegram）转发，Agy Reset 通知写明重置的模型，点开跳到 agyreset.com 的对应记录，webhook 的 `kind` 为 `agy_reset`；发送失败的一边（推送或 MCP 收件箱）留待下轮只重试失败的一边，成功的一边不重复。
+
+设置页“通知渠道”可按渠道选择接收范围与类型（`notification_channels`）：Telegram、Bark、webhook、MCP 四个渠道各选单账号（`account`）/多账号合计（`total`）与通知类型（提醒、偏低、告急、耗尽、额度恢复、重置前提醒、站点重置排期、站点重置完成）；站点重置信号不受范围限制。默认推送渠道为单账号全部类型，与此前行为一致；合计通知只发给主动选了 `total` 的渠道，按同服务、同额度组、同窗口多账号权重加权判断，任一账号读不到时合计暂停。凭证异常、套餐变化、点火暂停等其他通知仍发已配置的推送渠道，不进 MCP。
 
 各渠道的发送格式与成功条件见 [架构文档](docs/architecture.md#通知)。
 
@@ -228,6 +230,8 @@ Bark 填推送地址（到 device key 为止），webhook 支持自定义方法�
 claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Authorization: Bearer <key>"
 ```
 
+开启 MCP 通知（`notification_channels.mcp.enabled`，默认关闭，与 MCP 服务开关 `mcp_enabled` 相互独立）后，所选范围/类型的通知存入收件箱（最多 1000 条、30 天，关闭即清空），客户端可用 `get_notifications` 工具按游标读取（首次 `after: "latest"` 只取游标）；读取仍需开启 MCP 服务。推送与 MCP 分别记录投递进度，只重试失败的一边。
+
 协议、鉴权与工具数据见 [架构文档](docs/architecture.md#mcp)。
 
 ## 配置说明
@@ -248,6 +252,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | `passive_skip_seconds` / `passive_skip_max_minutes` | 整点前有被动数据时跳过主动查询的秒数（默认 `60`）与同一账号最多连续跳过分钟数（默认 `30`）。 |
 | `cpa_base_url` | CPA 地址，用于读取模型列表，默认 `http://127.0.0.1:8317`，请按 CPA 实际监听地址填写。 |
 | `models_api_key` | 从 CPA 读取模型列表用的 API key（请用专用 key，不要填管理密钥）。 |
+| `notification_channels` | 按渠道选择通知范围与类型：`telegram` / `bark` / `webhook` / `mcp` 各有 `scopes`（`account` / `total`）与 `types`（8 种），`mcp` 另有 `enabled`（默认关闭）。缺失字段用默认（推送单账号全部类型；MCP 合计 + 告急/耗尽/恢复/站点重置完成），空数组表示不接收，未知值拒绝应用。 |
 | `mcp_enabled` / `mcp_listen` / `mcp_key` | 独立 MCP 服务开关、监听地址（默认 `127.0.0.1:8318`）、Bearer 密钥（`phxmcp_` 前缀）。 |
 | `ignition.enabled` | 自动点火开关，默认开启。 |
 | `ignition.mode` | 自动点火方式：`reset`（按重置时间，默认，旧配置无此键时也是它）或 `timetable`（固定时刻表）。 |

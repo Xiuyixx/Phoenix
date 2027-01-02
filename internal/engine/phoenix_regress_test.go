@@ -14,27 +14,43 @@ import (
 	"github.com/Xiuyixx/Phoenix/internal/host"
 	"github.com/Xiuyixx/Phoenix/internal/notify"
 	"github.com/Xiuyixx/Phoenix/internal/quota"
+	"github.com/Xiuyixx/Phoenix/internal/store"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-// resetFeedSender must report a send as attempted even when the fanout
-// fails, so a Did Codex Reset record is marked seen and not re-announced
-// on every poll.
-func TestResetFeedSenderMarksSeenOnFailure(t *testing.T) {
-	called := false
-	inner := resetFeedFailingSender{called: &called}
-	if err := (resetFeedSender{next: inner}).Send(context.Background(), notify.Message{Kind: notify.KindCodexReset, Title: "reset"}); err != nil {
-		t.Fatalf("Send must return nil on attempt, got %v", err)
+// A reset signal whose push fails stays unseen, so the next poll retries
+// it; the half that already reached the MCP inbox is not repeated, and the
+// failure is recorded as an event.
+func TestResetFeedRetriesFailedPushWithoutRepeatingInbox(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)}
+	e, _ := newTestEngine(t, standardHost(c), c)
+	queued := 0
+	fanout := &notify.Fanout{
+		Channels: []notify.Channel{{Name: "Telegram", Sender: resetFeedFailingSender{}}},
+		Inbox: &notify.Inbox{Put: func(items []notify.Item) error {
+			queued += len(items)
+			return nil
+		}},
 	}
-	if !called {
-		t.Fatal("the inner sender was not called")
+	e.alerts = &notify.Alerts{Sender: fanout}
+	e.state.CodexReset = &store.ResetFeedState{Initialized: true}
+	feed := resetFeeds(c.t)[0]
+	records := []notify.ResetRecord{{"id": "1", "kind": "reset_completed", "announcedAt": "2026-12-25T11:00:00Z", "completedAt": "2026-12-25T11:00:00Z"}}
+	e.forwardResetRecords(context.Background(), e.config(), feed, records, nil)
+	state := e.state.CodexReset
+	if state == nil || len(state.SeenKeys) != 0 || len(state.Undelivered) != 1 || queued != 1 {
+		t.Fatalf("after failure: %+v queued %d", state, queued)
+	}
+	fanout.Channels[0].Sender = &resetSender{}
+	e.forwardResetRecords(context.Background(), e.config(), feed, records, nil)
+	if len(state.SeenKeys) != 1 || len(state.Undelivered) != 0 || queued != 1 {
+		t.Fatalf("after retry: %+v queued %d", state, queued)
 	}
 }
 
-type resetFeedFailingSender struct{ called *bool }
+type resetFeedFailingSender struct{}
 
-func (s resetFeedFailingSender) Send(context.Context, notify.Message) error {
-	*s.called = true
+func (resetFeedFailingSender) Send(context.Context, notify.Message) error {
 	return errors.New("telegram send failed")
 }
 

@@ -2,10 +2,10 @@ package notify
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +58,59 @@ type Group struct {
 	// Key. Provider is the provider ID, for the 模型 line.
 	Account  string
 	Provider string
+	// SourceLabel is the name of the quota group without the account, and
+	// AccountLabel the masked name of the account; both go into the items
+	// of the messages (Item Group and Account).
+	SourceLabel  string
+	AccountLabel string
+	// Single marks the windows, by ID, that no other account has: their
+	// items stand for the account and the total (ScopeBoth).
+	Single map[string]bool
+}
+
+// item returns the item of type kind about window w of g.
+func (g Group) item(kind string, w quota.Window) Item {
+	group := g.SourceLabel
+	if group == "" {
+		group = cleanLabel(g.Label)
+	}
+	item := Item{Type: kind, Scope: config.ScopeAccount, Provider: groupProvider(g), Group: group,
+		Account: g.AccountLabel, Window: w.ID, ResetAt: formatReset(w.Reset)}
+	if g.Single[w.ID] {
+		item.Scope = ScopeBoth
+	}
+	if remaining := w.Remaining; !math.IsNaN(remaining) && !math.IsInf(remaining, 0) {
+		item.RemainingPercent = &remaining
+	}
+	return item
+}
+
+// itemMessage is build's message about parts, with an item per part, which
+// a channel can also get in part.
+func itemMessage[T any](g Group, parts []T, item func(T) Item, build func(Group, []T) Message) Message {
+	msg := build(g, parts)
+	for _, part := range parts {
+		msg.Items = append(msg.Items, item(part))
+	}
+	items := msg.Items
+	msg.subset = func(keep []bool) Message {
+		var kept []T
+		var keptItems []Item
+		left := map[string]bool{}
+		for i, part := range parts {
+			if keep[i] {
+				kept, keptItems = append(kept, part), append(keptItems, items[i])
+			} else {
+				left[items[i].Window] = true
+			}
+		}
+		shown := g
+		shown.Windows = slices.DeleteFunc(slices.Clone(g.Windows), func(w quota.Window) bool { return left[w.ID] })
+		msg := build(shown, kept)
+		msg.Items = keptItems
+		return msg
+	}
+	return msg
 }
 
 // Alerts turns quota changes into notifications.
@@ -427,6 +480,7 @@ func (a *Alerts) newBaseline(w quota.Window, keep *store.WindowState, now time.T
 	}
 	if keep != nil {
 		ws.ResetNotices = maps.Clone(keep.ResetNotices)
+		ws.UndeliveredReminders = maps.Clone(keep.UndeliveredReminders)
 		ws.EndedReset, ws.Long = keep.EndedReset, keep.Long || long
 	}
 	if !w.Reset.IsZero() && now.Before(w.Reset) {
@@ -516,28 +570,93 @@ func recordReminders(ws *store.WindowState, r reminder) {
 	}
 	for _, key := range r.keys {
 		ws.ResetNotices[key] = r.reset
+		delete(ws.UndeliveredReminders, key)
 	}
 }
 
-// send reports whether msg is done with: delivered, or dropped because
-// notifications are off. Dropped messages update the baseline like
-// delivered ones, so setting up a channel later does not send old alerts.
-func (a *Alerts) send(ctx context.Context, msg Message) bool {
-	if a.Sender == nil {
-		return false
+// dropPassedReminders forgets what is done of the reminders whose reset has
+// passed. alertResetTolerance is left for a reading that reports the same
+// reset a little later.
+func dropPassedReminders(ws *store.WindowState, now time.Time) {
+	maps.DeleteFunc(ws.UndeliveredReminders, func(_ string, d store.TotalReminderDelivery) bool {
+		return !parseReset(d.Reset).Add(alertResetTolerance).After(now)
+	})
+}
+
+// reminderDelivery is what is done of the reminder r. Progress for another
+// reset does not count, and a lead that came due since the last try is not
+// covered by the earlier ones.
+func reminderDelivery(ws *store.WindowState, r reminder) store.Delivery {
+	out := store.Delivery{Pushed: true, Queued: true}
+	for _, key := range r.keys {
+		d := ws.UndeliveredReminders[key]
+		same := resetsWithin(d.Reset, r.reset, alertResetTolerance)
+		out.Pushed, out.Queued = out.Pushed && same && d.Pushed, out.Queued && same && d.Queued
 	}
-	if err := a.Sender.Send(ctx, msg); errors.Is(err, ErrNotConfigured) {
-		return true
-	} else if err != nil {
-		if a.OnError != nil {
-			a.OnError(msg, err)
+	return out
+}
+
+// noteReminder records what is done of the reminder r for its next try. The
+// reset of the first try stays: following a reset that moves a little with
+// every reading would carry the progress into another cycle.
+func noteReminder(ws *store.WindowState, r reminder, progress store.Delivery) {
+	for _, key := range r.keys {
+		if progress == (store.Delivery{}) {
+			delete(ws.UndeliveredReminders, key)
+			continue
 		}
-		return false
+		d := store.TotalReminderDelivery{Reset: r.reset, Delivery: progress}
+		if first := ws.UndeliveredReminders[key].Reset; resetsWithin(first, r.reset, alertResetTolerance) {
+			d.Reset = first
+		}
+		if ws.UndeliveredReminders == nil {
+			ws.UndeliveredReminders = map[string]store.TotalReminderDelivery{}
+		}
+		ws.UndeliveredReminders[key] = d
 	}
-	if a.OnSent != nil {
-		a.OnSent(msg)
+}
+
+// thresholdDelivery is what is done of a pending alert of severity to. An
+// alert of a lower quota covers it, as it does once delivered: quota that
+// moves around a threshold does not notify again.
+func thresholdDelivery(ws *store.WindowState, to string) store.Delivery {
+	var out store.Delivery
+	for key, d := range ws.Undelivered {
+		if rank, ok := severityRank[key]; ok && rank >= severityRank[to] {
+			out.Pushed, out.Queued = out.Pushed || d.Pushed, out.Queued || d.Queued
+		}
 	}
-	return true
+	return out
+}
+
+// setUndelivered records what is done of the alert of severity of ws.
+func setUndelivered(ws *store.WindowState, severity string, d store.Delivery) {
+	if d == (store.Delivery{}) {
+		delete(ws.Undelivered, severity)
+		return
+	}
+	if ws.Undelivered == nil {
+		ws.Undelivered = map[string]store.Delivery{}
+	}
+	ws.Undelivered[severity] = d
+}
+
+// deliver sends msg; progress is that of its earlier tries. An item is done
+// with when it was delivered, and when no channel takes it: dropped items
+// update the baseline like delivered ones, so setting up a channel or
+// selecting a type later does not send old alerts.
+func (a *Alerts) deliver(ctx context.Context, msg Message, progress []store.Delivery) Outcome {
+	if a.Sender == nil {
+		return Outcome{Done: make([]bool, len(msg.Items)), Progress: progress}
+	}
+	out := SendItems(ctx, a.Sender, msg, progress)
+	if out.Sent != nil && a.OnSent != nil {
+		a.OnSent(*out.Sent)
+	}
+	if out.Failed != nil && a.OnError != nil {
+		a.OnError(*out.Failed, out.Err)
+	}
+	return out
 }
 
 // ProcessGroup compares g with the stored baseline, sends threshold,
@@ -560,6 +679,9 @@ func (a *Alerts) ProcessGroup(ctx context.Context, st *store.State, g Group, now
 		exhausted := w.Remaining <= ExhaustedRemaining
 		long := !w.Reset.IsZero() && w.Reset.Sub(now) > 24*time.Hour
 		old, seen := groupState.Windows[w.ID]
+		if old != nil {
+			dropPassedReminders(old, now)
+		}
 		if !seen || old == nil || old.Rebase {
 			groupState.Windows[w.ID] = a.newBaseline(w, old, now)
 			continue
@@ -588,6 +710,14 @@ func (a *Alerts) ProcessGroup(ctx context.Context, st *store.State, g Group, now
 			// already be below a threshold the ended cycle was notified
 			// for, or below a lower one.
 			old.NotifiedSeverity = SeverityNormal
+			old.Undelivered = nil
+		} else if renewed(old, w) {
+			// A later drop notifies again; see the baseline below.
+			d := thresholdDelivery(old, current)
+			old.Undelivered = nil
+			if current != SeverityNormal {
+				setUndelivered(old, current, d)
+			}
 		}
 		notified := old.NotifiedSeverity
 		if notified == "" {
@@ -646,24 +776,56 @@ func (a *Alerts) ProcessGroup(ctx context.Context, st *store.State, g Group, now
 	}
 
 	if len(changes) > 0 {
-		if a.send(ctx, a.buildChangeMessage(g, changes, now)) {
-			for _, c := range changes {
-				groupState.Windows[c.window.ID].NotifiedSeverity = c.to
+		progress := make([]store.Delivery, len(changes))
+		for i, c := range changes {
+			progress[i] = thresholdDelivery(groupState.Windows[c.window.ID], c.to)
+		}
+		msg := itemMessage(g, changes, func(c change) Item { return g.item(c.to, c.window) },
+			func(g Group, changes []change) Message { return a.buildChangeMessage(g, changes, now) })
+		out := a.deliver(ctx, msg, progress)
+		for i, c := range changes {
+			ws := groupState.Windows[c.window.ID]
+			if out.Done[i] {
+				ws.NotifiedSeverity = c.to
+				ws.Undelivered = nil
+			} else {
+				setUndelivered(ws, c.to, out.Progress[i])
 			}
 		}
 	}
 	if len(recoveries) > 0 {
-		if a.send(ctx, a.buildRecoveryMessage(g, recoveries, now)) {
-			for _, r := range recoveries {
-				groupState.Windows[r.window.ID].PendingRecovery = nil
+		progress := make([]store.Delivery, len(recoveries))
+		for i, r := range recoveries {
+			progress[i] = groupState.Windows[r.window.ID].PendingRecovery.Delivery
+		}
+		msg := itemMessage(g, recoveries, func(r recovery) Item { return g.item(config.TypeRecovery, r.window) },
+			func(g Group, recoveries []recovery) Message { return a.buildRecoveryMessage(g, recoveries, now) })
+		out := a.deliver(ctx, msg, progress)
+		for i, r := range recoveries {
+			ws := groupState.Windows[r.window.ID]
+			if out.Done[i] {
+				ws.PendingRecovery = nil
+			} else {
+				p := *ws.PendingRecovery
+				p.Delivery = out.Progress[i]
+				ws.PendingRecovery = &p
 			}
 		}
 	}
 	if len(reminders) > 0 {
-		msg := a.buildReminderMessage(g, reminders, now)
-		if a.send(ctx, msg) {
-			for _, r := range reminders {
-				recordReminders(groupState.Windows[r.window.ID], r)
+		progress := make([]store.Delivery, len(reminders))
+		for i, r := range reminders {
+			progress[i] = reminderDelivery(groupState.Windows[r.window.ID], r)
+		}
+		msg := itemMessage(g, reminders, func(r reminder) Item { return g.item(config.TypeReminder, r.window) },
+			func(g Group, reminders []reminder) Message { return a.buildReminderMessage(g, reminders, now) })
+		out := a.deliver(ctx, msg, progress)
+		for i, r := range reminders {
+			ws := groupState.Windows[r.window.ID]
+			if out.Done[i] {
+				recordReminders(ws, r)
+			} else {
+				noteReminder(ws, r, out.Progress[i])
 			}
 		}
 	}

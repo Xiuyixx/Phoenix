@@ -24,6 +24,18 @@ type Backend interface {
 	CallTool(context.Context, string, map[string]string) (any, error)
 }
 
+// notificationsBackend is a Backend that can say whether the MCP
+// notification channel is on; get_notifications is exposed only while it
+// is.
+type notificationsBackend interface {
+	NotificationsEnabled() bool
+}
+
+func (s *Server) notificationsEnabled() bool {
+	b, ok := s.backend.(notificationsBackend)
+	return ok && b.NotificationsEnabled()
+}
+
 // State describes the listener without its authentication key.
 type State struct {
 	Enabled bool   `json:"enabled"`
@@ -402,13 +414,14 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request, raw []byt
 	case "ping":
 		reply(w, req.ID, map[string]any{}, nil)
 	case "tools/list":
-		reply(w, req.ID, map[string]any{"tools": toolDefinitions()}, nil)
+		reply(w, req.ID, map[string]any{"tools": toolDefinitions(s.notificationsEnabled())}, nil)
 	case "tools/call":
 		var params struct {
 			Name      string                     `json:"name"`
 			Arguments map[string]json.RawMessage `json:"arguments"`
 		}
-		if json.Unmarshal(req.Params, &params) != nil || !knownTool(params.Name) {
+		if json.Unmarshal(req.Params, &params) != nil || !knownTool(params.Name) ||
+			params.Name == "get_notifications" && !s.notificationsEnabled() {
 			reply(w, req.ID, nil, &rpcError{-32602, "Invalid tool or arguments"})
 			return
 		}
@@ -481,7 +494,7 @@ func (s *Server) callTool(ctx context.Context, name string, arguments map[string
 }
 
 func knownTool(name string) bool {
-	return name == "list_quotas" || name == "get_quota_history" || name == "refresh_quotas" || name == "get_quota_events"
+	return name == "list_quotas" || name == "get_quota_history" || name == "refresh_quotas" || name == "get_quota_events" || name == "get_notifications"
 }
 func argumentNames(name string) []string {
 	switch name {
@@ -491,6 +504,8 @@ func argumentNames(name string) []string {
 		return []string{"provider", "account", "window", "range"}
 	case "refresh_quotas":
 		return []string{"account"}
+	case "get_notifications":
+		return []string{"after", "since", "limit"}
 	default:
 		return []string{"since", "limit"}
 	}
@@ -509,15 +524,20 @@ func validateArguments(name string, args map[string]string) error {
 	}
 	return nil
 }
-func toolDefinitions() []any {
+func toolDefinitions(notifications bool) []any {
 	descriptions := map[string]string{
 		"list_quotas":       "Read current quota windows grouped by provider and quota pool, weighted remaining totals and earliest account exhaustion. Per-account fields include remaining percent, reset/start state, forecast consumption in percentage points per hour, estimated exhaustion and pre-reset risk, seven-day even-pace budget, freshness/source/error/credential state (credential_invalid, account_suspended), next ignition, plan and weight. Time objects contain ISO 8601 with timezone and relative time. Null means unknown. Forecasts are estimates. Model filtering returns conservative candidate pools with certain=false because CPA aliases, affinity and live credential selection are unavailable to this plugin. Accounts use the first note line with embedded emails masked, else *** plus the email user name's last two characters (or all characters if shorter; e.g. ***rk), else account-number. Duplicate labels receive unique #n suffixes; full emails are never returned.",
 		"get_quota_history": "Read downsampled quota history, including retired windows. At most 2000 points total and 200 per series. provider is a provider ID; account is an exact account label or email. window accepts 5h, 7d or a window ID. range accepts 1h, 3h, 6h, 12h, 24h, 26h, 4d, 8d, 15d, 1mo, 36d (default 24h). Each point has timestamp, relative time, remaining percent and active/passive source.",
 		"refresh_quotas":    "Request an active quota refresh for all accounts or one exact account label or email. Requires a running engine, but does not wait for its first full poll. A non-running engine returns ready=false, state=starting and retry_after_seconds=30; a disabled plugin returns state=disabled. These responses do not consume the refresh limit. Running-engine attempts are globally limited to once per 60 seconds, including refresh failures. Ambiguous account filters are rejected. Returns retry_after_seconds when throttled. Wait is bounded to 180 seconds; timeout does not imply upstream work was canceled. Read list_quotas afterward for per-account freshness and errors.",
+		"get_notifications": "Read the notifications Phoenix keeps for MCP clients, oldest first: quota levels (notice, low, critical, exhausted), recovery, reminder, and reset signals of public sites (reset_scheduled, reset_completed). The user chooses the types and scopes in the notification channel settings; the MCP channel is off by default and this tool is exposed only while it is on, and reading it needs this /mcp endpoint (mcp_enabled), which is a separate switch. It needs no push channel. Reading consumes nothing: each client keeps its own cursor. To subscribe, call once with after=latest, which returns only the current cursor, then poll with after set to the last returned cursor; repeat at once while has_more=true, and leave out items whose id was seen before. Without after and since, returns the newest page. after returns the items behind a cursor; since returns the items from an RFC3339 time on, inclusive, and the next page is read with after. after and since exclude each other. cursor is opaque. gap=true means that items asked for are no longer kept, or that the cursor belongs to an inbox that was rebuilt; the page then starts at the oldest item kept. At most 1000 notifications are kept, for 30 days, across restarts. enabled=false means that the user turned the channel off, which also deletes its notifications. Each item is about one window and has id, time (when it was recorded, UTC), type, scope (account, total: the weighted total of a provider's quota group, or global: a site's signal), provider, and as far as known group, account (an account label as in list_quotas at that time), window, remaining_percent, reset_at, source (agy_reset, codex_reset), models and confidence (0-100). reset_at is a stated or predicted time and does not show that quota is available; read list_quotas for that. Returns ready=false and state=starting with retry_after_seconds=30 and no cursor while the engine starts, or state=disabled while the plugin is disabled; keep the last cursor and retry.",
 		"get_quota_events":  "Read recent quota reset, exhaustion, ignition success/failure and credential problem events, newest first. credential_invalid events carry reason auth, suspended or rate_limited and source ignite or query; credential events of an account without quota groups yet have an empty group. since is an RFC3339 timestamp with timezone; limit is an integer, 1-100 (default 50). In-memory retention is at most 200 events of all kinds. Account filters elsewhere use exact account labels or email, never credential paths.",
 	}
 	var out []any
-	for _, name := range []string{"list_quotas", "get_quota_history", "refresh_quotas", "get_quota_events"} {
+	names := []string{"list_quotas", "get_quota_history", "refresh_quotas", "get_quota_events"}
+	if notifications {
+		names = append(names, "get_notifications")
+	}
+	for _, name := range names {
 		props := map[string]any{}
 		for _, arg := range argumentNames(name) {
 			props[arg] = map[string]string{"type": "string", "description": map[string]string{"provider": "Provider ID, e.g. codex or claude; omitted means all.", "account": "Exact returned account label (unique), base label before #n, original first note line, or full email; omitted means all. Shared base labels or note names select multiple accounts, which refresh rejects. Exact returned labels take priority over other matches.", "model": "CPA model ID or alias. Returns conservative candidates, never a definitive routing claim.", "window": "Window kind (5h, 7d) or exact window ID.", "range": "Named history range; default 24h.", "since": "RFC3339 timestamp with timezone; omitted means all retained events.", "limit": "Integer, 1-100; default 50."}[arg]}
@@ -525,8 +545,13 @@ func toolDefinitions() []any {
 		if name == "get_quota_events" {
 			props["limit"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Maximum events, default 50."}
 		}
+		if name == "get_notifications" {
+			props["after"] = map[string]string{"type": "string", "description": "Cursor returned by an earlier call; returns the items behind it. latest returns no items, only the current cursor."}
+			props["since"] = map[string]string{"type": "string", "description": "RFC3339 timestamp with timezone, inclusive; not together with after."}
+			props["limit"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Maximum notifications, default 50."}
+		}
 		description := descriptions[name]
-		if name != "refresh_quotas" {
+		if name != "refresh_quotas" && name != "get_notifications" {
 			description += " Returns ready=false, certain=false and state=starting with retry_after_seconds=30 instead of data until the engine runs and completes its first full poll; a credential-list failure counts as ready. A disabled plugin returns ready=false, certain=false and state=disabled instead of data. These are successful tool results, not errors."
 		}
 		out = append(out, map[string]any{"name": name, "description": description, "inputSchema": map[string]any{"type": "object", "properties": props, "additionalProperties": false}})
