@@ -373,6 +373,44 @@ func TestFlowTotalUsesAccountWeights(t *testing.T) {
 	}
 }
 
+// Both windows of both accounts used up: the total's expected recovery
+// waits for the 7-day reset (6 days out in flowEngine), not the 5-hour
+// one (3 hours), and the single-account messages say the same.
+func TestFlowExhaustedForecastWaitsForLaterWindow(t *testing.T) {
+	c := &clock{t: time.Date(2026, 10, 4, 10, 0, 0, 0, shanghai)}
+	cfg := config.Default()
+	cfg.NotificationChannels.Bark.Scopes = []string{"account", "total"}
+	used := map[string]float64{"1": 40, "2": 40}
+	e, sender := flowEngine(t, c, t.TempDir(), cfg, used)
+	flowPoll(e, c)
+	used["1"], used["2"] = 100, 100
+	c.add(5 * time.Minute)
+	flowPoll(e, c)
+	var totals, accounts int
+	for _, msg := range sender.sent {
+		if len(msg.Items) == 0 || msg.Items[0].Type != notify.SeverityExhausted {
+			continue
+		}
+		switch msg.Items[0].Scope {
+		case "total":
+			totals++
+			if !strings.Contains(msg.Body, "预计恢复（期间没有新用量时）：") ||
+				!strings.Contains(msg.Body, "（6 天后）到 100%") ||
+				strings.Contains(msg.Body, "到 50%") {
+				t.Errorf("total body %q", msg.Body)
+			}
+		case "account":
+			accounts++
+			if !strings.Contains(msg.Body, "预计恢复：") || !strings.Contains(msg.Body, "（6 天后）到 100%") {
+				t.Errorf("account body %q", msg.Body)
+			}
+		}
+	}
+	if totals != 2 || accounts != 2 {
+		t.Fatalf("totals %d accounts %d sent %s", totals, accounts, sender.kinds())
+	}
+}
+
 // A restart retries only the push that failed; the inbox items recorded
 // before it are not queued again.
 func TestFlowRestartDoesNotRepeatInbox(t *testing.T) {

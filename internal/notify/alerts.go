@@ -250,11 +250,12 @@ func (a *Alerts) buildChangeMessage(g Group, changes []change, now time.Time) Me
 			worst = c
 		}
 	}
+	forecast := a.groupForecastLine(g, changes, now)
 	if a.Lang != LangEN {
 		// Phoenix style (v0.0.18): single-emoji title and the
 		// 账号 / 模型 / 5H / 7D / 状态 / 时间 body.
 		now = now.In(a.Cfg.Location())
-		title, body := quotaStatusMessage(g, quota.Kind(worst.window), worst.to, now)
+		title, body := quotaStatusMessage(g, quota.Kind(worst.window), worst.to, now, forecast)
 		level := LevelActive
 		if worst.to == SeverityCritical || worst.to == SeverityExhausted {
 			level = LevelTimeSensitive
@@ -285,10 +286,14 @@ func (a *Alerts) buildChangeMessage(g Group, changes []change, now time.Time) Me
 	if worst.to == SeverityCritical || worst.to == SeverityExhausted {
 		level = LevelTimeSensitive
 	}
+	body := a.body(g, now)
+	if forecast != "" {
+		body += "\n" + forecast
+	}
 	return Message{
 		Kind:  KindQuota,
 		Title: fmt.Sprintf("%s %s · %s", prefix, g.Label, strings.Join(parts, " / ")),
-		Body:  a.body(g, now),
+		Body:  body,
 		Level: level,
 		Label: g.Label,
 		Group: g.Key,

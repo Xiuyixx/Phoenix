@@ -73,6 +73,12 @@ type target struct {
 	// Manual ignition and the ignition after an automatic reset carry no
 	// guard and run at any time.
 	slotGuard bool
+	// agyReset is set for the one-shot ignition after an Antigravity
+	// global reset cleared CPA's stale cooldown (agy_reset.go). It runs
+	// outside the ignition hours and slots, and its failure is not
+	// retried and does not count against the schedule: the announcement
+	// is spent. A credential failure still pauses the account.
+	agyReset bool
 }
 
 // errSlotClosed means an automatic timetable ignition reached the point
@@ -86,6 +92,11 @@ var errSlotClosed = errors.New("已过这个点火时刻的 10 分钟容差，�
 // reading that showed it arrived after the target was chosen. Nothing is
 // sent for that slot; it is not a failure.
 var errQuotaUsedUp = errors.New("5 小时额度已用完，未发送点火请求")
+
+// errAgyResetOff means ignition.agy_reset was turned off after the
+// announcement was claimed and the cooldown cleared, before the request
+// went out. Nothing is sent; it is not a failure.
+var errAgyResetOff = errors.New("全局重置点火已关闭，未发送点火请求")
 
 // groupIgnitable reports whether ignition is enabled for the group.
 func groupIgnitable(cfg config.Config, provider, sourceLabel string) bool {
@@ -361,7 +372,7 @@ func (e *Engine) igniteTarget(ctx context.Context, cfg config.Config, t target, 
 		err = e.confirm(ctx, cfg, t, start, resp, manual)
 	}
 	now := e.now()
-	if err != nil && !manual && (errors.Is(err, errSlotClosed) || errors.Is(err, errQuotaUsedUp)) {
+	if err != nil && !manual && (errors.Is(err, errSlotClosed) || errors.Is(err, errQuotaUsedUp) || errors.Is(err, errAgyResetOff)) {
 		e.logf("info", "%s %v", t.group.Label, err)
 		return err
 	}
@@ -392,11 +403,35 @@ func (e *Engine) igniteTarget(ctx context.Context, cfg config.Config, t target, 
 			ignite.RecordCredentialFailure(ts, now, err, d.Summary)
 			e.dirty = true
 			wait := map[string]string{failure.ReasonAuth: "等待更新凭证", failure.ReasonSuspended: "账号已停用"}[d.Reason]
+			params := map[string]string{"error": err.Error(), "summary": d.Summary, "reason": d.Reason}
+			if t.agyReset {
+				params["agy_reset"] = "1"
+				if model != "" {
+					params["model"] = model
+				}
+			}
 			e.addEventDetail("error", "ignite_paused", t.group.Key, t.group.Label,
 				fmt.Sprintf("暂停，%s：%s", wait, d.Summary),
 				fmt.Sprintf("%s 点火失败，暂停，%s：%v", t.group.Label, wait, err),
-				map[string]string{"error": err.Error(), "summary": d.Summary, "reason": d.Reason})
+				params)
 			e.noteCredentialProblem(ctx, t.cred, t.group.Key, d, sourceIgnite, fingerprint)
+			return err
+		}
+		if t.agyReset {
+			// One announcement, one attempt: no retry, and the schedule's
+			// failure counts, retry time and circuit stay as they were.
+			// Only the display fields record why the attempt failed.
+			ts.LastError = truncateText(err.Error(), 500)
+			ts.LastFailureEpoch = float64(now.UnixNano()) / 1e9
+			e.dirty = true
+			params := map[string]string{"agy_reset": "1", "error": err.Error(), "summary": d.Summary}
+			if model != "" {
+				params["model"] = model
+			}
+			e.addEventDetail("warn", "ignite_failed", t.group.Key, t.group.Label,
+				fmt.Sprintf("全局重置后点火失败：%v", err),
+				fmt.Sprintf("%s 全局重置后点火失败：%v", t.group.Label, err),
+				params)
 			return err
 		}
 		outcome := schedule.RecordFailure(ts, now, err)
@@ -464,6 +499,9 @@ func (e *Engine) igniteTarget(ctx context.Context, cfg config.Config, t target, 
 	e.noteCredentialOK(ctx, t.cred, sourceIgnite)
 	resetText := "未知"
 	params := map[string]string{"model": model}
+	if t.agyReset {
+		params["agy_reset"] = "1"
+	}
 	if group, ok := e.group(t.group.Key); ok {
 		if w, ok := group.fiveHour(); ok && !w.Reset.IsZero() {
 			resetText = w.Reset.In(cfg.Location()).Format("01/02 15:04:05")
@@ -552,6 +590,13 @@ func (e *Engine) execute(ctx context.Context, cfg config.Config, t target) (stri
 	var lastErr, refusedErr error
 	refused := ""
 	for i, model := range candidates {
+		if t.agyReset && !agyResetEnabled(e.config()) {
+			// The settings are read again for every request: turning
+			// the switch off while the model list is read or a
+			// candidate is refused withdraws the next request. The
+			// cooldown stays cleared.
+			return "", empty, time.Time{}, errAgyResetOff
+		}
 		if t.slotGuard {
 			schedule := e.schedule(cfg)
 			now := e.now()

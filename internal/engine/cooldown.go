@@ -81,6 +81,13 @@ func (e *Engine) checkCooldowns(ctx context.Context, cfg config.Config) {
 	var found []stale
 	e.mu.Lock()
 	for _, cred := range e.creds {
+		// A claimed global reset is acted on later in this round: it
+		// clears the stale cooldowns it applies to, so the notice to
+		// clear one by hand waits for the next round, when an account
+		// it did not apply to is still stale and is notified then.
+		if len(e.pendingAgyResets) > 0 && cred.Provider == "antigravity" {
+			continue
+		}
 		var groups []*GroupView
 		for _, g := range e.groups {
 			if g.AuthIndex == cred.AuthIndex {

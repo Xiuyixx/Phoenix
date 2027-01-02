@@ -158,6 +158,11 @@ type Engine struct {
 	// refused holds when the provider refused a model for a quota group,
 	// keyed by group key and model.
 	refused map[string]time.Time
+	// pendingAgyResets holds the global-reset announcements claimed in
+	// this round, between pollResetFeeds and igniteAgyResets. While they
+	// are pending, checkCooldowns leaves Antigravity accounts to them
+	// instead of notifying a stale cooldown that is about to be cleared.
+	pendingAgyResets []agyResetSignal
 	// resetState guards the reset-credit flows, one per credential; see
 	// reset.go. resetSleep and resetIgnite are test overrides for the
 	// grace sleep and the post-reset ignition; nil means time.Sleep and
@@ -525,6 +530,20 @@ func (e *Engine) acquireLock(dir string) bool {
 	return false
 }
 
+// saveStateErr writes state.json now and reports a failure, for a claim
+// that must be on disk before it is acted on. Without a state file there
+// is nowhere for the claim to survive a restart, so it fails too.
+func (e *Engine) saveStateErr() error {
+	if e.stateFile == nil {
+		return errors.New("没有状态文件")
+	}
+	if err := e.stateFile.Save(e.state); err != nil {
+		return err
+	}
+	e.dirty = false
+	return nil
+}
+
 func (e *Engine) saveState() {
 	if e.dirty && e.stateFile != nil {
 		if err := e.stateFile.Save(e.state); err != nil {
@@ -681,7 +700,7 @@ func (e *Engine) run() {
 
 		if enabled {
 			e.drainUsage(ctx)
-			e.pollResetFeeds(ctx, cfg, feeds, now)
+			resets := e.pollResetFeeds(ctx, cfg, feeds, now)
 			e.maybeReadModels(ctx, cfg, !now.Before(nextPoll))
 			if !now.Before(nextPoll) {
 				e.poll(ctx, cfg, nextPoll, "", false)
@@ -692,6 +711,12 @@ func (e *Engine) run() {
 			// loop waited: a total compares all its accounts at once.
 			e.processTotals(ctx, cfg, e.now())
 			if cfg.Ignition.Enabled {
+				// The account list and quota readings of this pass are
+				// in place: a claimed global reset clears the stale
+				// cooldowns it applies to and ignites once, before the
+				// scheduled ignitions judge the same accounts.
+				e.igniteAgyResets(ctx, cfg, resets)
+				e.pendingAgyResets = nil
 				e.performDue(ctx, cfg)
 			}
 			if !now.Before(nextPrune) {

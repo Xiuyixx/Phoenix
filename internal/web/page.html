@@ -365,6 +365,10 @@
             </table>
           </div>
           <p class="hint" data-i18n="ignition_models_hint">选择点火模型需要“高级”中的模型列表 API key。</p>
+          <div class="checks">
+            <label class="inline"><input name="ignition.agy_reset" type="checkbox"><span data-i18n="ignition_agy_reset">Antigravity 全局重置后清冷却并点火</span></label>
+          </div>
+          <p class="hint" data-i18n="ignition_agy_reset_hint">默认关闭。开启后按 Agy Reset 的轮询间隔读取其公告（无需开启转发）：收到一小时内、置信度至少 90% 的全局重置完成公告时，对仍被 CPA 按旧重置时间冷却、且新鲜额度读数证明没有窗口用完的 Antigravity 账号，自动清除 CPA 冷却并在点火时段外点火一次。需要同时开启自动点火、Antigravity 监控与点火并勾选相应额度组；指定了点火模型时只处理该模型。同一公告只处理一次，失败不重试；点火成功只说明模型可用，不确认剩余额度。</p>
         </div>
       </section>
 
@@ -423,6 +427,7 @@
             <label class="inline"><input name="agy_reset_updates.enabled" type="checkbox"><span data-i18n="agy_reset_enabled">转发 Agy Reset 发布的 Antigravity 重置信号</span></label>
             <label class="inline"><input name="agy_reset_updates.notify_current_pending" type="checkbox"><span data-i18n="reset_pending">首次开启时推送当前待生效的排期</span></label>
           </div>
+          <p class="hint" data-i18n="agy_reset_updates_hint">只控制通知转发，不影响自动点火中的全局重置清冷却与点火；两者独立，轮询间隔共用。</p>
         </fieldset>
         <fieldset>
           <legend><span data-i18n="chart_prefs">额度图表</span></legend>

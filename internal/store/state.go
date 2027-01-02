@@ -186,6 +186,18 @@ type ResetFeedState struct {
 	LastCheckEpoch int64               `json:"last_check_epoch,omitempty"`
 }
 
+// AgyIgnitionState records the Antigravity global resets already claimed
+// for the one-shot cooldown clearing and ignition of ignition.agy_reset,
+// before any of them is acted on. After is the baseline of the first
+// successful read (or of the last eviction of Seen): announcements at or
+// before it are never acted on, so enabling the switch does not replay an
+// old reset. Seen also covers a correction to an announcement that
+// changes its time.
+type AgyIgnitionState struct {
+	After time.Time `json:"after"`
+	Seen  []string  `json:"seen,omitempty"`
+}
+
 // State is the content of state.json.
 type State struct {
 	// AbsentSince 记录自哪次成功列出凭证起 CPA 列表不再包含该 auth index
@@ -200,6 +212,10 @@ type State struct {
 	// CodexReset is of Did Codex Reset, AgyReset of Agy Reset.
 	CodexReset *ResetFeedState `json:"codex_reset_updates,omitempty"`
 	AgyReset   *ResetFeedState `json:"agy_reset_updates,omitempty"`
+	// AgyIgnition claims the global resets of ignition.agy_reset; absent
+	// in a state.json from before the switch existed, which then starts
+	// from a fresh baseline instead of replaying old announcements.
+	AgyIgnition *AgyIgnitionState `json:"agy_reset_ignition,omitempty"`
 	// CooldownNotices maps an auth index to the end of the stale CPA
 	// cooldown that was already notified, in Unix seconds.
 	CooldownNotices map[string]int64 `json:"cooldown_notices,omitempty"`

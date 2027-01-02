@@ -46,9 +46,15 @@ const (
 	IgnitionModeTimetable = "timetable"
 )
 
-// Ignition holds the daily ignition window and failure protection settings.
+// Ignition holds the daily ignition window, failure protection and
+// global-reset settings.
 type Ignition struct {
 	Enabled bool `yaml:"enabled" json:"enabled"`
+	// AgyReset clears CPA's stale cooldown of an Antigravity account and
+	// ignites it once when Agy Reset announces a completed global reset.
+	// Off by default; a config without the key leaves it off. It is
+	// independent of AgyResetUpdates, which only forwards the signals.
+	AgyReset bool `yaml:"agy_reset" json:"agy_reset"`
 	// Mode is IgnitionModeReset (the default, also for configs without the
 	// key) or IgnitionModeTimetable.
 	Mode                     string `yaml:"mode" json:"mode"`
@@ -400,6 +406,7 @@ func Default() Config {
 		MCPListen:             "127.0.0.1:8318",
 		Ignition: Ignition{
 			Enabled:                  true,
+			AgyReset:                 false,
 			Mode:                     IgnitionModeReset,
 			StartHour:                7,
 			EndHour:                  22,

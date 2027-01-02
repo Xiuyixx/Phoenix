@@ -196,8 +196,9 @@ func groupWindow(g Group, kind string) *quota.Window {
 }
 
 // phoenixBody assembles the body of a notification in the Phoenix style:
-// 账号 / 模型, the 5H/7D quota lines when withWindows, 状态, 时间.
-func phoenixBody(g Group, status string, withWindows bool, now time.Time) string {
+// 账号 / 模型, the 5H/7D quota lines when withWindows, any extra lines,
+// 状态, 时间.
+func phoenixBody(g Group, status string, withWindows bool, now time.Time, extra ...string) string {
 	lines := []string{accountLine(g), "模型： " + modelLine(groupProvider(g), cleanLabel(g.Label))}
 	if withWindows {
 		if l := quotaWindowLine("５Ｈ", groupWindow(g, quota.KindFiveHour), now); l != "" {
@@ -205,6 +206,11 @@ func phoenixBody(g Group, status string, withWindows bool, now time.Time) string
 		}
 		if l := quotaWindowLine("７Ｄ", groupWindow(g, quota.KindSevenDay), now); l != "" {
 			lines = append(lines, l)
+		}
+	}
+	for _, line := range extra {
+		if line != "" {
+			lines = append(lines, line)
 		}
 	}
 	lines = append(lines, "状态： "+status, "时间： "+now.Format("2006-01-02 15:04:05"))
@@ -218,7 +224,7 @@ func phoenixBody(g Group, status string, withWindows bool, now time.Time) string
 // rendering: the user's three-tier template only distinguishes Normal /
 // Warning / Exhausted. Only the percentages in the body and the message
 // Level differ between them, so do not "fix" the shared branch into three.
-func quotaStatusMessage(g Group, trigger, severity string, now time.Time) (title, body string) {
+func quotaStatusMessage(g Group, trigger, severity string, now time.Time, extra ...string) (title, body string) {
 	var emoji, kind, status string
 	switch severity {
 	case SeverityExhausted:
@@ -232,7 +238,7 @@ func quotaStatusMessage(g Group, trigger, severity string, now time.Time) (title
 		status = "Warning（" + windowShort(trigger) + " 额度不足）"
 	}
 	title = fmt.Sprintf("%s %s %s", emoji, cleanLabel(g.Label), kind)
-	return title, phoenixBody(g, status, true, now)
+	return title, phoenixBody(g, status, true, now, extra...)
 }
 
 // quotaReminderMessage builds the title/body for a reset reminder: the same

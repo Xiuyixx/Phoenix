@@ -157,6 +157,8 @@
       passive_skip: "被动数据跳过窗口（秒）", passive_skip_max: "最多连续跳过（分钟）",
       passive_skip_hint: "整点前这段时间内已有被动数据的账号跳过本轮主动查询；设为 0 则每轮都主动查询。",
       ignition_enabled: "启用自动点火",
+      ignition_agy_reset: "Antigravity 全局重置后清冷却并点火",
+      ignition_agy_reset_hint: "默认关闭。开启后按 Agy Reset 的轮询间隔读取其公告（无需开启转发）：收到一小时内、置信度至少 90% 的全局重置完成公告时，对仍被 CPA 按旧重置时间冷却、且新鲜额度读数证明没有窗口用完的 Antigravity 账号，自动清除 CPA 冷却并在点火时段外点火一次。需要同时开启自动点火、Antigravity 监控与点火并勾选相应额度组；指定了点火模型时只处理该模型。同一公告只处理一次，失败不重试；点火成功只说明模型可用，不确认剩余额度。",
       ignition_mode: "点火方式", ignition_mode_reset: "按重置时间", ignition_mode_timetable: "固定时刻表",
       ignition_mode_reset_title: "在每日时段内按 5 小时窗口的重置时间点火",
       ignition_mode_timetable_title: "每天在固定时刻各点一次，不管窗口是否在计时；错过不补点",
@@ -169,6 +171,7 @@
       ignite_groups: "{0} 点火额度组", no_ignition: "不支持点火", list_or: " 或 ",
       codex_reset_enabled: "转发 Did Codex Reset 发布的 Codex 重置信号",
       agy_reset_enabled: "转发 Agy Reset 发布的 Antigravity 重置信号",
+      agy_reset_updates_hint: "只控制通知转发，不影响自动点火中的全局重置清冷却与点火；两者独立，轮询间隔共用。",
       reset_pending: "首次开启时推送当前待生效的排期",
       chart_prefs: "额度图表", remember_chart_filters: "记住额度窗口、时间范围和排序",
       remember_chart_filters_hint: "在当前浏览器中记住“额度变化”上次选择的额度窗口、时间范围和排序；关闭后每次打开页面都使用默认选择。",
@@ -250,6 +253,7 @@
       ev_ignite: "点火成功", ev_ignite_manual: "手动点火", ev_ignite_failed: "点火失败", ev_ignite_paused: "点火暂停", ev_model_refused: "模型被拒",
       ev_cooldown_stale: "冷却未解除", ev_plan_change: "套餐变化", ev_notify: "已推送", ev_notify_failed: "推送失败", ev_codex_reset: "重置信号", ev_agy_reset: "重置信号", ev_error: "错误",
       ev_ignited: "{0} · 下次重置 {1}",
+      ev_agy_reset_trigger: "全局重置触发",
       ev_retry: "{0}后重试：{1}", ev_retry_cooldown: "CPA 冷却结束，{0}后重试：{1}", ev_retry_slot: "下一个点火时刻 {0} 重试：{1}",
       ev_seconds: "{0} 秒", ev_minutes: "{0} 分钟",
       ev_paused: "暂停到 {0}：{1}",
@@ -388,6 +392,8 @@
       passive_skip: "Passive data window (s)", passive_skip_max: "Longest skip (min)",
       passive_skip_hint: "Accounts with passive data within this time before a slot skip that active query; 0 queries every time.",
       ignition_enabled: "Enable ignition",
+      ignition_agy_reset: "Clear cooldown and ignite Antigravity on global reset",
+      ignition_agy_reset_hint: "Off by default. When on, Agy Reset is read at its poll interval (forwarding not required): on a completed global reset announced within the last hour with at least 90% confidence, an Antigravity account CPA still cools down until the old reset time, whose fresh quota reading shows no window used up, has its CPA cooldown cleared and is ignited once, outside the ignition hours. Ignition, Antigravity monitoring and ignition, and the quota group must also be on; a configured ignition model is the only one processed. Each announcement is acted on once, failures are not retried, and a successful ignition only shows the model answers, not how much quota is left.",
       ignition_mode: "Ignition mode", ignition_mode_reset: "At window reset", ignition_mode_timetable: "Fixed timetable",
       ignition_mode_reset_title: "Ignite after each 5-hour window resets, inside the daily window",
       ignition_mode_timetable_title: "Ignite once at fixed times of day, whether the window is running or not; missed times are not made up",
@@ -400,6 +406,7 @@
       ignite_groups: "{0} ignition groups", no_ignition: "No ignition", list_or: " or ",
       codex_reset_enabled: "Forward Codex reset signals published by Did Codex Reset",
       agy_reset_enabled: "Forward Antigravity reset signals published by Agy Reset",
+      agy_reset_updates_hint: "Controls notification forwarding only; it does not affect global-reset cooldown clearing and ignition under Ignition. The two are independent and share the poll interval.",
       reset_pending: "When first turned on, send the pending schedule",
       chart_prefs: "Quota chart", remember_chart_filters: "Remember the window, range and order",
       remember_chart_filters_hint: "This browser remembers the quota window, time range and order last chosen in the quota history. When off, the page opens with the default choices.",
@@ -481,6 +488,7 @@
       ev_ignite: "Ignited", ev_ignite_manual: "Manual ignition", ev_ignite_failed: "Ignition failed", ev_ignite_paused: "Ignition paused", ev_model_refused: "Model refused",
       ev_cooldown_stale: "Cooldown not cleared", ev_plan_change: "Plan changed", ev_notify: "Notified", ev_notify_failed: "Notification failed", ev_codex_reset: "Reset signal", ev_agy_reset: "Reset signal", ev_error: "Error",
       ev_ignited: "{0} · next reset {1}",
+      ev_agy_reset_trigger: "Global reset",
       ev_retry: "Retrying in {0}: {1}", ev_retry_cooldown: "Retrying when the CPA cooldown ends, in {0}: {1}", ev_retry_slot: "Retrying at the next ignition time, {0}: {1}",
       ev_seconds: "{0} s", ev_minutes: "{0} min",
       ev_paused: "Paused until {0}: {1}",
@@ -1859,12 +1867,24 @@
     switch (ev.kind) {
       case "ignite": case "ignite_manual":
         view.detail = p.reset ? translate("ev_ignited", p.model, time(p.reset)) : p.model || "";
+        if (ev.kind === "ignite" && p.agy_reset === "1") {
+          view.detail = view.detail ? translate("ev_agy_reset_trigger") + " · " + view.detail : translate("ev_agy_reset_trigger");
+        }
         break;
       case "ignite_failed":
         // A manual ignition is not retried.
         if (p.manual === "1") {
           view.detail = error(p.summary, p.error);
           view.tip = p.error || view.detail;
+          break;
+        }
+        // A global-reset attempt is one-shot: no automatic retry, and not manual.
+        if (p.agy_reset === "1") {
+          var agyParts = [translate("ev_agy_reset_trigger")];
+          if (p.model) agyParts.push(p.model);
+          var agyError = error(p.summary, p.error);
+          view.detail = agyParts.concat(agyError || []).join(" · ");
+          view.tip = agyParts.concat(p.error || agyError || []).join(" · ");
           break;
         }
         // A timetable retry that runs at the next slot names that time
@@ -1882,6 +1902,11 @@
         var pausedLine = error(p.summary, p.error);
         view.detail = !pausedKey ? pausedLine : pausedKey === "ev_paused" ? translate(pausedKey, time(p.until), pausedLine) : translate(pausedKey, pausedLine);
         view.tip = !pausedKey ? p.error || pausedLine : pausedKey === "ev_paused" ? translate(pausedKey, time(p.until), p.error || "") : translate(pausedKey, p.error || "");
+        if (p.agy_reset === "1") {
+          var pausedPrefix = translate("ev_agy_reset_trigger") + (p.model ? " · " + p.model : "") + " · ";
+          view.detail = pausedPrefix + view.detail;
+          view.tip = pausedPrefix + view.tip;
+        }
         break;
       case "model_refused":
         view.detail = translate("ev_refused", p.model, p.fallback, p.hours);

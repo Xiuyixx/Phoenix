@@ -40,6 +40,11 @@ type TotalMember struct {
 	Weight float64
 	Plan   string
 	Window quota.Window
+	// Limits are the other windows of the account that apply together with
+	// Window (the 7-day window next to the 5-hour one and the other way
+	// round), for the expected recovery of a used-up Window: while either
+	// is used up, neither can be used.
+	Limits []quota.Window
 }
 
 // weighted returns the average of the members' remaining percentages by
@@ -440,7 +445,16 @@ func (a *Alerts) totalChangeMessage(t Total, severity string, remaining float64,
 	}
 	exhausted := severity == SeverityExhausted
 	msg.Title = fmt.Sprintf("%s %s · %s %s", prefix, msg.Label, t.short(), totalPercent(remaining, exhausted))
-	msg.Body = strings.Join(a.totalBody(t, remaining, exhausted, true, now), "\n")
+	if !exhausted {
+		msg.Body = strings.Join(a.totalBody(t, remaining, exhausted, true, now), "\n")
+		return msg
+	}
+	// The next reset alone may bring nothing back, while another window of
+	// that account is used up: it is shown only when no step is known.
+	steps, incomplete := recoverySteps(t.Members, now)
+	lines := append(a.totalBody(t, remaining, exhausted, len(steps) == 0, now),
+		a.totalForecastLines(steps, incomplete, now)...)
+	msg.Body = strings.Join(lines, "\n")
 	return msg
 }
 

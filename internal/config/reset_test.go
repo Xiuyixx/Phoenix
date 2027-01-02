@@ -72,3 +72,28 @@ func TestParseResetMinimumClamped(t *testing.T) {
 		t.Fatalf("minimum_reset_seconds = %d, want 0", cfg.Reset.MinimumResetSeconds)
 	}
 }
+
+// ignition.agy_reset is off by default and when the key is absent, an
+// explicit true turns it on, and an explicit false turns it back off.
+// It does not follow the Agy Reset forwarding switch.
+func TestIgnitionAgyResetDefaultOff(t *testing.T) {
+	if Default().Ignition.AgyReset {
+		t.Fatal("default ignition.agy_reset is on")
+	}
+	for raw, want := range map[string]bool{
+		"":                                      false,
+		"ignition:\n  enabled: true\n":          false,
+		"ignition:\n  agy_reset: true\n":        true,
+		"ignition:\n  agy_reset: false\n":       false,
+		"agy_reset_updates:\n  enabled: true\n": false,
+		"ignition:\n  agy_reset: true\nagy_reset_updates:\n  enabled: false\n": true,
+	} {
+		cfg, err := Parse([]byte(raw))
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", raw, err)
+		}
+		if cfg.Ignition.AgyReset != want {
+			t.Errorf("Parse(%q).Ignition.AgyReset = %v, want %v", raw, cfg.Ignition.AgyReset, want)
+		}
+	}
+}

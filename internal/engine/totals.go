@@ -12,6 +12,7 @@ import (
 	"github.com/Xiuyixx/Phoenix/internal/config"
 	"github.com/Xiuyixx/Phoenix/internal/notify"
 	"github.com/Xiuyixx/Phoenix/internal/providers"
+	"github.com/Xiuyixx/Phoenix/internal/quota"
 )
 
 // totalAbsentGrace is how long an account CPA no longer lists still counts
@@ -34,6 +35,14 @@ type quotaTotal struct {
 	// shows none; stale while the reading of one that shows it does not
 	// hold.
 	missing, stale bool
+}
+
+// pairedWindows reports whether a and b are the 5-hour and 7-day windows
+// of one quota group, which limit the same requests.
+func pairedWindows(a, b quota.Window) bool {
+	ka, kb := quota.Kind(a), quota.Kind(b)
+	return ka == quota.KindFiveHour && kb == quota.KindSevenDay ||
+		ka == quota.KindSevenDay && kb == quota.KindFiveHour
 }
 
 // totalKey is the key of a total in store.State Totals.
@@ -151,7 +160,18 @@ func (e *Engine) quotaTotalsLocked(cfg config.Config, now time.Time, only string
 			if !(weight > 0) {
 				weight = 1
 			}
-			t.members = append(t.members, notify.TotalMember{Key: g.Key, Weight: weight, Plan: plan.Name, Window: w.Window})
+			member := notify.TotalMember{Key: g.Key, Weight: weight, Plan: plan.Name, Window: w.Window}
+			if w.Remaining <= notify.ExhaustedRemaining {
+				// The other of the 5-hour/7-day pair applies together with
+				// a used-up window: the account recovers at the later
+				// reset of the two (notify recoverySteps).
+				for _, other := range g.Windows {
+					if other.ID != w.ID && pairedWindows(w.Window, other.Window) {
+						member.Limits = append(member.Limits, other.Window)
+					}
+				}
+			}
+			t.members = append(t.members, member)
 		}
 	}
 	for key, stored := range e.state.Totals {

@@ -1398,6 +1398,28 @@ test("manual ignition failures show no retry, and credential pauses no end time"
   assert.equal(paused({ error: "boom" }).detail, "boom");
 });
 
+test("global-reset ignition events name the trigger and show no retry", () => {
+  const ctx = eventContext();
+  let view = ctx.eventView(event("ignite", 0, { label: "Gemini", params: { agy_reset: "1", model: "gemini-3.8-flash-high", reset: "2026-11-17T00:00:00Z" } }));
+  assert.equal(view.detail, "ev_agy_reset_trigger · ev_ignited(gemini-3.8-flash-high|11-17T00:00)");
+  view = ctx.eventView(event("ignite_failed", 0, { label: "Gemini", params: { agy_reset: "1", model: "gemini-3.8-flash-high", error: "boom", summary: "上游不可用" } }));
+  assert.equal(view.detail, "ev_agy_reset_trigger · gemini-3.8-flash-high · 上游不可用");
+  assert.equal(view.tip, "ev_agy_reset_trigger · gemini-3.8-flash-high · boom");
+  view = ctx.eventView(event("ignite_paused", 0, { level: "error", label: "Gemini", params: { agy_reset: "1", model: "gemini-3.8-flash-high", reason: "auth", error: "x", summary: "凭证已失效" } }));
+  assert.equal(view.detail, "ev_agy_reset_trigger · gemini-3.8-flash-high · ev_paused_auth(凭证已失效)");
+  // The settings switch and its texts exist in both languages.
+  const html = fs.readFileSync(path.join(__dirname, "page.html"), "utf8");
+  assert.match(html, /name="ignition\.agy_reset" type="checkbox"/);
+  const texts = vm.createContext({});
+  vm.runInContext(pageVar("I18N"), texts);
+  for (const lang of ["zh", "en"]) {
+    const dict = vm.runInContext("I18N." + lang, texts);
+    for (const key of ["ignition_agy_reset", "ignition_agy_reset_hint", "agy_reset_updates_hint", "ev_agy_reset_trigger"]) {
+      assert.ok(typeof dict[key] === "string" && dict[key].length > 0, lang + "." + key);
+    }
+  }
+});
+
 test("a credential problem shares its row with the ignition pause and the notifications", () => {
   const ctx = eventContext();
   const g = { group: "claude:k", label: "Claude" };

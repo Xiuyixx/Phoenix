@@ -203,7 +203,7 @@ func (p *Plugin) registration() registration {
 				field("poll_interval_seconds", pluginapi.ConfigFieldTypeInteger, "主动查询间隔，对齐到整点 / Active query interval, aligned to the hour"),
 				field("passive_skip_seconds", pluginapi.ConfigFieldTypeInteger, "整点前多少秒内有被动数据时跳过主动查询，0 为不跳过 / Skip the active query when passive data arrived this many seconds before the slot; 0 never skips"),
 				field("passive_skip_max_minutes", pluginapi.ConfigFieldTypeInteger, "同一账号最多连续跳过多少分钟 / Longest run of skipped queries per account, in minutes"),
-				field("ignition", pluginapi.ConfigFieldTypeObject, "点火开关、每日时段和失败保护 / Ignition switch, daily hours and failure protection"),
+				field("ignition", pluginapi.ConfigFieldTypeObject, "点火开关、每日时段、失败保护和 Antigravity 全局重置后清冷却点火（agy_reset，默认关闭）/ Ignition switch, daily hours, failure protection and clearing CPA's stale cooldown and igniting Antigravity on a global reset (agy_reset, off by default)"),
 				field("ignition.model", pluginapi.ConfigFieldTypeString, "点火使用的模型（旧配置写法，等价于 providers.codex.model）/ Ignition model, legacy spelling of providers.codex.model"),
 				field("reset", pluginapi.ConfigFieldTypeObject, "周用量窗口耗尽时使用 reset credit 自动重置 / Automatic reset with a reset credit when the weekly window is exhausted"),
 				field("providers", pluginapi.ConfigFieldTypeObject, providersDescription()),

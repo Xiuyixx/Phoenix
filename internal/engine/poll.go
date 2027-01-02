@@ -950,8 +950,17 @@ type resetFeed struct {
 	updates func(config.Config) config.ResetUpdates
 	// state returns where state.json keeps the site's records.
 	state func(*store.State) **store.ResetFeedState
-	// next is when the site is read next, if its forwarding is on.
+	// next is when the site is read next, if it is enabled.
 	next time.Time
+}
+
+// enabled reports whether the site is read in the background: its
+// forwarding is on, or, for Agy Reset, ignition.agy_reset acts on its
+// announcements. The two switches are independent: neither one's
+// delivery or claim state enables the other.
+func (f *resetFeed) enabled(cfg config.Config) bool {
+	return f.updates(cfg).Enabled ||
+		f.source.Kind == notify.KindAgyReset && agyResetEnabled(cfg)
 }
 
 // resetFeeds returns the sites, each to be read first at next.
@@ -969,22 +978,31 @@ func resetFeeds(next time.Time) []*resetFeed {
 	}}
 }
 
-// nextFeed is when the first of the sites whose forwarding is on is read
-// next, zero when all are off.
+// nextFeed is when the first enabled site is read next, zero when none
+// is enabled.
 func nextFeed(cfg config.Config, feeds []*resetFeed) time.Time {
 	var next time.Time
 	for _, feed := range feeds {
-		if feed.updates(cfg).Enabled && (next.IsZero() || feed.next.Before(next)) {
+		if feed.enabled(cfg) && (next.IsZero() || feed.next.Before(next)) {
 			next = feed.next
 		}
 	}
 	return next
 }
 
-// pollResetFeeds reads the sites that are on and due at now, and forwards
-// their signals. The sites are read at the same time, so that the loop waits
-// for one request timeout at most when none of them answers.
-func (e *Engine) pollResetFeeds(ctx context.Context, cfg config.Config, feeds []*resetFeed, now time.Time) {
+// pollResetFeeds reads the enabled sites that are due at now, forwards
+// their signals where forwarding is on, and returns the Agy Reset
+// global-reset announcements claimed for ignition.agy_reset, for the
+// loop to act on once this round's quota readings are in. The sites are
+// read at the same time, so that the loop waits for one request timeout
+// at most when none of them answers. With the switch off, Agy Reset is
+// read only for forwarding, exactly as without it, and the claim state
+// is dropped so that turning it on again starts from a fresh baseline.
+func (e *Engine) pollResetFeeds(ctx context.Context, cfg config.Config, feeds []*resetFeed, now time.Time) []agyResetSignal {
+	if !agyResetEnabled(cfg) && e.state != nil && e.state.AgyIgnition != nil {
+		e.state.AgyIgnition = nil
+		e.dirty = true
+	}
 	type reading struct {
 		feed    *resetFeed
 		records []notify.ResetRecord
@@ -992,7 +1010,7 @@ func (e *Engine) pollResetFeeds(ctx context.Context, cfg config.Config, feeds []
 	}
 	var due []*reading
 	for _, feed := range feeds {
-		if feed.updates(cfg).Enabled && !now.Before(feed.next) {
+		if feed.enabled(cfg) && !now.Before(feed.next) {
 			due = append(due, &reading{feed: feed})
 		}
 	}
@@ -1007,14 +1025,31 @@ func (e *Engine) pollResetFeeds(ctx context.Context, cfg config.Config, feeds []
 					r.err = fmt.Errorf("panic: %v", p)
 				}
 			}()
-			r.records, r.err = notify.FetchResetRecords(ctx, r.feed.source, client, userAgent)
+			c := client
+			if r.feed.source.Kind == notify.KindAgyReset && agyResetEnabled(cfg) {
+				// An announcement that can start a request is read
+				// from the site itself, never through a redirect to
+				// another host. A redirect then fails the read: it
+				// neither triggers an ignition nor forwards.
+				c = &http.Client{Timeout: cfg.RequestTimeout(),
+					CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			}
+			r.records, r.err = notify.FetchResetRecords(ctx, r.feed.source, c, userAgent)
 		}()
 	}
 	wg.Wait()
+	var resets []agyResetSignal
 	for _, r := range due {
-		e.forwardResetRecords(ctx, cfg, r.feed, r.records, r.err)
+		if r.err == nil && r.feed.source.Kind == notify.KindAgyReset && agyResetEnabled(cfg) {
+			resets = e.newAgyResets(r.records, e.now())
+		}
+		if r.err != nil || r.feed.updates(cfg).Enabled {
+			e.forwardResetRecords(ctx, cfg, r.feed, r.records, r.err)
+		}
 		r.feed.next = alignedAfter(e.now(), time.Duration(r.feed.updates(cfg).PollSeconds)*time.Second)
 	}
+	e.pendingAgyResets = resets
+	return resets
 }
 
 // forwardResetRecords sends the news among the records read from feed, or

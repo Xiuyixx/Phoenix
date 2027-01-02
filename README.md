@@ -6,7 +6,7 @@
 
 Phoenix 是一个面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的原生插件，围绕 Codex、Claude 与 Antigravity 订阅凭证提供额度状态、账号错误通知、自动点火、自动重置以及管理页面操作入口。Kimi 与 Grok 在服务列表中标记为不支持，不参与轮询与点火。
 
-当前版本：`0.1.26`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
+当前版本：`0.1.27`。通知支持 Bark、Telegram 与 webhook 三个渠道，Telegram 为 Phoenix 默认提供的渠道；reset credit 自动/手动重置是 Phoenix 相对底本的差异功能。
 
 ## 目录
 
@@ -49,12 +49,12 @@ uname -m
 - `x86_64` → `amd64`。
 - `aarch64` 或 `arm64` → `arm64`。
 
-打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.26`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
+打开 [Phoenix Releases](https://github.com/Xiuyixx/Phoenix/releases)，选择目标版本，例如 `v0.1.27`，下载与 CPA 运行平台匹配的压缩包和对应 `.sha256` 文件。
 
 Linux amd64 示例：
 
 ```bash
-VERSION=0.1.26
+VERSION=0.1.27
 mkdir -p /tmp/phoenix-$VERSION
 cd /tmp/phoenix-$VERSION
 curl -fL -o phoenix.zip "https://github.com/Xiuyixx/Phoenix/releases/download/v$VERSION/phoenix_${VERSION}_linux_amd64.zip"
@@ -72,7 +72,7 @@ unzip -o phoenix.zip
 Windows 使用 PowerShell 校验：
 
 ```powershell
-$version = "0.1.26"
+$version = "0.1.27"
 $file = "phoenix_${version}_windows_amd64.zip"
 (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
 Get-Content "${file}.sha256"
@@ -198,7 +198,7 @@ Bot Token 只用于调用 Telegram Bot API，不写入 Git 仓库。管理接口
 
 Bark 填推送地址（到 device key 为止），webhook 支持自定义方法、请求头、请求体与成功条件。Did Codex Reset 与 Agy Reset 信号默认关闭；开启后分别按 `codex_reset_updates.poll_seconds`、`agy_reset_updates.poll_seconds`（默认 300 秒）轮询 https://didcodexreset.com/openapi/v1/records 与 https://agyreset.com/openapi/v1/records，两者的开关、查询时间和去重状态各自独立，同时到点时并行读取。去重后经已配置的通知渠道（含 Telegram）转发，Agy Reset 通知写明重置的模型，点开跳到 agyreset.com 的对应记录，webhook 的 `kind` 为 `agy_reset`；发送失败的一边（推送或 MCP 收件箱）留待下轮只重试失败的一边，成功的一边不重复。
 
-设置页“通知渠道”可按渠道选择接收范围与类型（`notification_channels`）：Telegram、Bark、webhook、MCP 四个渠道各选单账号（`account`）/多账号合计（`total`）与通知类型（提醒、偏低、告急、耗尽、额度恢复、重置前提醒、站点重置排期、站点重置完成）；站点重置信号不受范围限制。默认推送渠道为单账号全部类型，与此前行为一致；合计通知只发给主动选了 `total` 的渠道，按同服务、同额度组、同窗口多账号权重加权判断，任一账号读不到时合计暂停。凭证异常、套餐变化、点火暂停等其他通知仍发已配置的推送渠道，不进 MCP。
+设置页“通知渠道”可按渠道选择接收范围与类型（`notification_channels`）：Telegram、Bark、webhook、MCP 四个渠道各选单账号（`account`）/多账号合计（`total`）与通知类型（提醒、偏低、告急、耗尽、额度恢复、重置前提醒、站点重置排期、站点重置完成）；站点重置信号不受范围限制。默认推送渠道为单账号全部类型，与此前行为一致；合计通知只发给主动选了 `total` 的渠道，按同服务、同额度组、同窗口多账号权重加权判断，任一账号读不到时合计暂停。耗尽通知附带预计恢复：合计按各账号的权重与重置时间列出阶梯百分比（先恢复一部分、再到 100%），5 小时与 7 天同时耗尽时按较晚的重置算，恢复时间未知时注明、只列已知部分；估算假设期间没有新用量，不含付费额外用量。凭证异常、套餐变化、点火暂停等其他通知仍发已配置的推送渠道，不进 MCP。
 
 各渠道的发送格式与成功条件见 [架构文档](docs/architecture.md#通知)。
 
@@ -209,6 +209,8 @@ Bark 填推送地址（到 device key 为止），webhook 支持自定义方法�
 点火模型按服务区分：Codex 最新 Luna 优先、Claude 最新 Haiku 优先、Antigravity Gemini 组最新 Flash 优先；Antigravity 自动点火默认关闭，开启后默认只点 Gemini 组。管理页面的“立即操作”卡片是一张点火目标表，每行对应一个额度组。Codex 行有两个独立按钮，顺序固定为“立即重置”在前、“立即点火”在后；其他服务行只有“立即点火”。立即重置只走重置流程，立即点火只走点火流程，两者互不触发。
 
 点火模型按插件当前配置显示；设置了模型列表 API key 后，插件会从 CPA 的 `/v1/models` 读取候选模型，但已配置的模型始终优先。已配模型被拒时按列表候选 fallback。模型列表 API key 的校验走插件路由 `POST /check-models-key`（插件直连 CPA），页面不直接请求 CPA 的 `/v1/models`。
+
+**Antigravity 全局重置后清冷却并点火**（`ignition.agy_reset`，默认关闭，旧配置无此键时也是关）：同时开启自动点火、Antigravity 监控与点火并勾选相应额度组后，插件按 `agy_reset_updates.poll_seconds` 读取 Agy Reset 公告，无需开启转发或配置通知渠道；不开则不为它发任何请求。首次成功读取只记录起点，不补处理已有公告；查询间隔达到或超过一小时可能错过公告。只处理一小时内、置信度至少 90% 的全局重置完成公告：对仍被 CPA 按旧重置时间冷却（还剩 10 分钟以上）、且公告范围内的额度组在最近 15 分钟的读数中没有窗口用完的 Antigravity 账号，自动清除 CPA 冷却（按账号，不分模型）并在点火时段外点火一次；指定了点火模型时只处理该模型。公告本身不证明额度已恢复，读数过期、仍有窗口用完或查不到读数时不清冷却。同一公告只处理一次并先写入状态文件，重启不重发；清冷却或点火失败不为该公告重试，也不计入点火的重试与熔断（凭证失效、账号停用仍暂停点火）。点火成功只说明模型可用，不确认剩余额度；这次点火可能开启新窗口或在时刻表外消耗少量额度。开启期间 Agy Reset 的后台读取不跟随重定向，返回重定向时本次既不触发也不转发。转发开关 `agy_reset_updates.enabled` 默认关闭不变，与此开关独立。
 
 点火时间、请求、确认与失败保护的细节见 [架构文档](docs/architecture.md#点火)。
 
@@ -256,6 +258,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | `mcp_enabled` / `mcp_listen` / `mcp_key` | 独立 MCP 服务开关、监听地址（默认 `127.0.0.1:8318`）、Bearer 密钥（`phxmcp_` 前缀）。 |
 | `ignition.enabled` | 自动点火开关，默认开启。 |
 | `ignition.mode` | 自动点火方式：`reset`（按重置时间，默认，旧配置无此键时也是它）或 `timetable`（固定时刻表）。 |
+| `ignition.agy_reset` | Antigravity 全局重置后清冷却并点火，默认关闭，旧配置无此键时也是关；显式写 `false` 可关。开启后按 `agy_reset_updates.poll_seconds` 读 Agy Reset 公告（不需转发），对新鲜读数证明额度已恢复但仍被 CPA 旧冷却的账号清冷却并点火一次。 |
 | `ignition.model` | 旧配置写法，等价于 `providers.codex.model`；仅当后者未写时映射，已配值优先（用户已配的 `gpt-6-luna` 不会丢失）。 |
 | `ignition.start_hour` / `ignition.end_hour` | 自动点火每日开始 / 结束小时，默认 `7` / `22`。时刻表模式下是第一个时刻 / 最后一个时刻不晚于的小时，结束不晚于开始时指第二天。 |
 | `ignition.end_grace_minutes` | 每日结束后的宽限分钟，默认 `30`；只用于按重置时间模式。 |
@@ -263,7 +266,7 @@ claude mcp add --transport http phoenix http://127.0.0.1:8318/mcp --header "Auth
 | `ignition.failure_retry_seconds` | 点火瞬时失败后的重试间隔（秒），默认 `300`，最长 `86400`（一天）；`ignition.post_success_hold_seconds`（点火成功后的保持秒数）同样最长一天。 |
 | `ignition.max_transient_failures` | 点火熔断前的瞬时失败上限，默认 `3`。 |
 | `providers.<服务>.monitor` / `.ignite` / `.model` / `.groups` | 每服务的监控开关、自动点火开关、点火模型与点火额度组。Codex 与 Claude 默认点火开启，Antigravity 默认关闭、开启后默认只点 `Gemini` 组；Kimi 与 Grok 不点火。 |
-| `codex_reset_updates` / `agy_reset_updates` | Did Codex Reset / Agy Reset 转发：`enabled`（默认关闭）、`poll_seconds`（默认 `300`）、`notify_current_pending`。开关只控制后台转发；打开额度页时，即使两个开关都关闭，插件也会向两个站点查询重置排期和历史记录。 |
+| `codex_reset_updates` / `agy_reset_updates` | Did Codex Reset / Agy Reset 转发：`enabled`（默认关闭）、`poll_seconds`（默认 `300`）、`notify_current_pending`。开关只控制后台转发，不控制 `ignition.agy_reset`（两者独立、共用 `poll_seconds`）；打开额度页时，即使两个开关都关闭，插件也会向两个站点查询重置排期和历史记录。 |
 | `history_retention_days` | 额度历史保留天数，默认 `40`。 |
 | `data_dir` | 状态和历史目录，默认插件目录下的 `data/phoenix`。 |
 | `account_weights` / `account_order` | 账号权重与账号顺序（设置页拖动排序后保存）。 |
